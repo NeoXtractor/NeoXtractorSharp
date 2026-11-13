@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Version>0.1.0</Version>
+    <AssemblyName>neoxtractor-cli</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Ship the project and third-party licenses next to the CLI too. -->
+    <None Include="..\..\LICENSE"
+          Link="licenses\LICENSE"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\NeoXtractor.Core\Audio\Wwise\LICENSE.ww2ogg.md"
+          Link="licenses\LICENSE.ww2ogg.md"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

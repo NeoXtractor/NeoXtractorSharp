@@ -1,0 +1,206 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Npk;
+using NeoXtractor.Gui.Utils;
+using NeoXtractor.Gui.Viewers;
+
+namespace NeoXtractor.Gui.Views;
+
+/// <summary>Preview area with viewer selector (gui/widgets/preview_widget.py).</summary>
+public sealed class PreviewPanel : UserControl
+{
+    public const string SelectEntryText = "Select an entry to preview.";
+
+    private readonly TextBlock _status = new();
+    private readonly ComboBox _selector = new() { MinWidth = 150 };
+    private readonly TextBlock _message = new()
+    {
+        Text = SelectEntryText,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly Grid _viewerHost = new();
+    private readonly List<ViewerBase> _viewers;
+    private NpkEntry? _currentEntry;
+    private ViewerBase? _currentViewer;
+    private IArchiveReader? _archive;
+    private bool _updatingSelector;
+
+    public PreviewPanel()
+    {
+        _viewers = ViewerRegistry.CreateAll();
+        foreach (var viewer in _viewers)
+        {
+            viewer.IsVisible = false;
+            _viewerHost.Children.Add(viewer);
+            _selector.Items.Add(viewer.ViewerName);
+        }
+
+        _selector.SelectionChanged += (_, _) =>
+        {
+            if (!_updatingSelector && _selector.SelectedIndex >= 0 && _selector.SelectedIndex < _viewers.Count)
+            {
+                SelectViewer(_viewers[_selector.SelectedIndex]);
+            }
+        };
+
+        _status.VerticalAlignment = VerticalAlignment.Center;
+
+        var controlBar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            IsVisible = false,
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        controlBar.Children.Add(_status);
+        Grid.SetColumn(_selector, 1);
+        controlBar.Children.Add(_selector);
+
+        var content = new Grid();
+        content.Children.Add(_viewerHost);
+        content.Children.Add(_message);
+
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        layout.Children.Add(controlBar);
+        Grid.SetRow(content, 1);
+        layout.Children.Add(content);
+        Content = layout;
+
+        SetControlBarVisible(false);
+    }
+
+    public IReadOnlyList<ViewerBase> Viewers => _viewers;
+
+    /// <summary>Archive used by viewers to resolve referenced resources.</summary>
+    public IArchiveReader? Archive
+    {
+        get => _archive;
+        set
+        {
+            _archive = value;
+            foreach (var viewer in _viewers)
+            {
+                viewer.Archive = value;
+            }
+        }
+    }
+
+    public NpkEntry? CurrentEntry => _currentEntry;
+
+    public void SetControlBarVisible(bool visible)
+    {
+        if (Content is Grid layout && layout.Children[0] is Grid bar)
+        {
+            bar.IsVisible = visible;
+        }
+    }
+
+    public void Clear()
+    {
+        _currentEntry = null;
+        _currentViewer = null;
+        foreach (var viewer in _viewers)
+        {
+            TryUnload(viewer);
+            viewer.IsVisible = false;
+        }
+        _message.Text = SelectEntryText;
+        _message.IsVisible = true;
+        _status.Text = string.Empty;
+        _selector.SelectedIndex = -1;
+        SetControlBarVisible(false);
+    }
+
+    public void SetFile(NpkEntry entry)
+    {
+        Clear();
+        _currentEntry = entry;
+        _status.Text = $"Signature: 0x{entry.FileSignature:x} | Size: {NpkUtil.FormatBytes(entry.FileOriginalLength)}";
+        SetControlBarVisible(true);
+
+        var isText = entry.DataFlags.HasFlag(NpkEntryDataFlags.Text);
+        var index = ViewerRegistry.FindBestViewerIndex(_viewers, entry.Extension, isText);
+        if (index < 0)
+        {
+            _message.Text = "No previewer available for this file type";
+            _message.IsVisible = true;
+            return;
+        }
+
+        SelectViewer(_viewers[index]);
+    }
+
+    public void SelectViewer(ViewerBase viewer)
+    {
+        _message.IsVisible = false;
+        foreach (var candidate in _viewers)
+        {
+            TryUnload(candidate);
+            candidate.IsVisible = false;
+        }
+
+        _currentViewer = viewer;
+        viewer.IsVisible = true;
+        var index = _viewers.IndexOf(viewer);
+        if (index >= 0 && _selector.SelectedIndex != index)
+        {
+            _updatingSelector = true;
+            try
+            {
+                _selector.SelectedIndex = index;
+            }
+            finally
+            {
+                _updatingSelector = false;
+            }
+        }
+
+        if (_currentEntry is null)
+        {
+            return;
+        }
+
+        try
+        {
+            viewer.SetFile(_currentEntry);
+        }
+        catch (Exception exception)
+        {
+            viewer.IsVisible = false;
+            _message.Text = exception.Message;
+            _message.IsVisible = true;
+        }
+    }
+
+    public void ReloadCurrentViewer()
+    {
+        if (_currentViewer is not null && _currentEntry is not null)
+        {
+            TryUnload(_currentViewer);
+            try
+            {
+                _currentViewer.SetFile(_currentEntry);
+            }
+            catch (Exception exception)
+            {
+                _currentViewer.IsVisible = false;
+                _message.Text = exception.Message;
+                _message.IsVisible = true;
+            }
+        }
+    }
+
+    private static void TryUnload(ViewerBase viewer)
+    {
+        try
+        {
+            viewer.UnloadFile();
+        }
+        catch (Exception)
+        {
+            // Viewer cleanup must never break the preview panel.
+        }
+    }
+}

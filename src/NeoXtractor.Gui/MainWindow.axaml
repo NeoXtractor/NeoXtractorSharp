@@ -1,0 +1,96 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:NeoXtractor.Gui.Views"
+        x:Class="NeoXtractor.Gui.MainWindow"
+        Title="NeoXtractor"
+        Width="1000"
+        Height="800"
+        MinWidth="0"
+        MinHeight="0"
+        WindowStartupLocation="CenterScreen">
+
+  <DockPanel>
+    <Menu DockPanel.Dock="Top">
+      <MenuItem Header="File">
+        <MenuItem x:Name="OpenFileMenuItem" Header="Open File" HotKey="Ctrl+O"
+                  ToolTip.Tip="Open a supported archive file." Click="OnOpenFileClick">
+          <MenuItem.Icon>
+            <Path Data="M1,4 L6,4 L7.5,6 L15,6 L15,14 L1,14 Z" Stretch="Uniform"
+                  Width="16" Height="16" Fill="{DynamicResource TextBrush}" />
+          </MenuItem.Icon>
+        </MenuItem>
+        <MenuItem x:Name="UnloadNpkMenuItem" Header="Unload NPK" HotKey="Ctrl+W"
+                  IsEnabled="False" Click="OnUnloadNpkClick">
+          <MenuItem.Icon>
+            <Path Data="M8,1 A7,7 0 1 1 7.99,1 Z M8,4 A4,4 0 1 0 8.01,4 Z M2,2 L14,14 L12.5,15.5 L0.5,3.5 Z"
+                  Stretch="Uniform" Width="16" Height="16" Fill="{DynamicResource TextBrush}" />
+          </MenuItem.Icon>
+        </MenuItem>
+        <Separator />
+        <MenuItem Header="Config Manager" HotKey="Ctrl+M" Click="OnConfigManagerClick">
+          <MenuItem.Icon>
+            <Path Data="M2,2 L14,2 L14,14 L2,14 Z M4,5 L12,5 M4,7 L12,7 M4,9 L12,9 M4,11 L9,11"
+                  Stretch="Uniform" Width="16" Height="16" Stroke="{DynamicResource TextBrush}"
+                  StrokeThickness="1.4" />
+          </MenuItem.Icon>
+        </MenuItem>
+      </MenuItem>
+
+      <MenuItem Header="Settings" ToolTip.Tip="Open Settings window." Click="OnSettingsClick" />
+
+      <MenuItem x:Name="ToolsMenu" Header="Tools" />
+
+      <MenuItem Header="About" Click="OnAboutClick" />
+    </Menu>
+
+    <Grid x:Name="MainContentGrid" ColumnDefinitions="1*,2*" ColumnSpacing="6" Margin="9">
+      <Grid Grid.Column="0" x:Name="LeftPanel" MaxWidth="500" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Label Content="Active Config:" FontWeight="Bold" Width="100" />
+          <ComboBox x:Name="ActiveConfigComboBox" MinWidth="200" />
+        </StackPanel>
+
+        <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
+        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" Watermark="Search by filename..." />
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
+          <CheckBox x:Name="BinaryFilterCheckBox" Content="Binary Files" IsChecked="True" />
+          <CheckBox Grid.Column="1" x:Name="TextFilterCheckBox" Content="Text Files" IsChecked="True" />
+          <CheckBox Grid.Column="2" x:Name="SlotFilterCheckBox" Content="Slot Files" IsChecked="True" />
+        </Grid>
+        <ComboBox Grid.Row="4" x:Name="CategoryFilterComboBox" />
+        <CheckBox Grid.Row="5" x:Name="BipedHeadCheckBox" Content="Only 'biped head' meshes"
+                  IsVisible="False" />
+
+        <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid ColumnDefinitions="20,*" Background="{Binding Background}">
+                <Path Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
+                      Stretch="Uniform" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" Foreground="{Binding Foreground}"
+                           FontSize="12" VerticalAlignment="Center" Margin="4,0,0,0" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <ProgressBar Grid.Row="7" x:Name="LoadingProgressBar" IsVisible="False" />
+        <StackPanel Grid.Row="7" x:Name="ExportProgressPanel" IsVisible="False" Spacing="2">
+          <TextBlock x:Name="ExportProgressText" FontSize="12" TextTrimming="CharacterEllipsis" />
+          <ProgressBar x:Name="ExportProgressBar" />
+        </StackPanel>
+        <Button Grid.Row="8" x:Name="CancelButton" Content="Cancel" IsVisible="False"
+                ToolTip.Tip="Cancel loading the NPK file." HorizontalAlignment="Stretch" />
+        <Grid Grid.Row="9" x:Name="ExtractButtonsPanel" ColumnDefinitions="*,*" ColumnSpacing="6"
+              IsVisible="False">
+          <Button x:Name="ExtractAllButton" Content="Extract All"
+                  ToolTip.Tip="Extract all files in the NPK file." HorizontalAlignment="Stretch" />
+          <Button Grid.Column="1" x:Name="ExtractFilteredButton" Content="Extract Filtered"
+                  ToolTip.Tip="Extract all files in the list." HorizontalAlignment="Stretch" />
+        </Grid>
+      </Grid>
+
+      <views:PreviewPanel Grid.Column="1" x:Name="Preview" />
+    </Grid>
+  </DockPanel>
+</Window>

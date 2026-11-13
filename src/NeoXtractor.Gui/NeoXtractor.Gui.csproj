@@ -1,0 +1,80 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Keep the console window the Python build ships with (console=True), so
+         log output stays visible while the GUI runs. -->
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>0.1.0</Version>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
+    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.*" Condition="'$(Configuration)' == 'Debug'" />
+    <PackageReference Include="LibVLCSharp.Avalonia" Version="3.10.2" />
+    <!-- Hardware path for the mesh viewer: Avalonia hands us a GL context and we
+         rasterise the model on the GPU instead of in managed code. -->
+    <PackageReference Include="Silk.NET.OpenGL" Version="2.22.0" />
+    <PackageReference Include="OneWare.AvaloniaEdit" Version="11.3.20" />
+    <!-- The RID identifies the target, not necessarily the build host. When no
+         RID is supplied, select the host OS for normal local development.
+         LibVLC has no NuGet runtime for Linux: the viewer falls back to the
+         system libvlc and reports a hint when it is not installed. -->
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" Condition="$(RuntimeIdentifier.StartsWith('win-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('Windows')))" />
+    <PackageReference Include="VideoLAN.LibVLC.Mac" Version="3.1.3.2" Condition="$(RuntimeIdentifier.StartsWith('osx-')) Or ('$(RuntimeIdentifier)' == '' And $([MSBuild]::IsOSPlatform('OSX')))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The ww2ogg codebook data is embedded in Core; ship its license too. -->
+    <None Include="..\NeoXtractor.Core\Audio\Wwise\LICENSE.ww2ogg.md"
+          Link="licenses\LICENSE.ww2ogg.md"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+    <!-- Project license (AGPL-3.0), kept in the licenses folder with the third-party one. -->
+    <None Include="..\..\LICENSE"
+          Link="licenses\LICENSE"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Game configs (XOR/AES keys, signature name maps) and theme/data assets are
+       bundled under assets/ at the solution root, so this tree builds and runs
+       on its own. An explicit PythonAssetsDir still wins when supplied. -->
+  <PropertyGroup>
+    <BundledAssetsDir>$(MSBuildThisFileDirectory)..\..\assets\</BundledAssetsDir>
+    <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(BundledAssetsDir)configs')">$(BundledAssetsDir)</PythonAssetsDir>
+    <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\NeoXtractor-main\configs')">$(MSBuildThisFileDirectory)..\..\..\NeoXtractor-main\</PythonAssetsDir>
+    <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\configs')">$(MSBuildThisFileDirectory)..\..\..\</PythonAssetsDir>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PythonAssetsDir)' != ''">
+    <Content Include="$(PythonAssetsDir)configs\*.json" Link="configs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PythonAssetsDir)data\themes\**\*" Link="data\themes\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PythonAssetsDir)data\fonts\*.ttf" Link="data\fonts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Syntax highlighting rules and the extension → language map, read at runtime
+         by Viewers/Syntax/SyntaxRules.cs and CodeEditorViewer. -->
+    <Content Include="$(PythonAssetsDir)data\hlsyntax\*.json" Link="data\hlsyntax\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PythonAssetsDir)data\ext_lang_map.json" Link="data\ext_lang_map.json" CopyToOutputDirectory="PreserveNewest" />
+
+    <!-- The Core project already supplies both ID5 indexes. -->
+    <AvaloniaResource Include="$(PythonAssetsDir)data\fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <Target Name="WarnMissingPythonAssets" BeforeTargets="PrepareForBuild" Condition="'$(PythonAssetsDir)' == ''">
+    <Warning Text="NeoXtractor: game assets (assets/configs, assets/data) were not found. The GUI will build without game configs, themes or fonts." />
+  </Target>
+
+</Project>

@@ -1,0 +1,10 @@
+# .NET build artifacts
+**/bin/
+**/obj/
+**/.vs/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+.DS_Store

@@ -1,0 +1,9 @@
+{
+  "name": "Infinite Lagrange - New",
+  "read_options": {
+    "decryption_key": 83,
+    "aes_key": null,
+    "info_size": 28
+  },
+  "entry_signature_name_map": {}
+}

@@ -1,0 +1,230 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="NeoXtractor.Gui.App">
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Defaults (light) are replaced at startup by ThemeManager. -->
+      <SolidColorBrush x:Key="BackgroundBrush" Color="#ffffff" />
+      <SolidColorBrush x:Key="SurfaceBrush" Color="#f8f9fa" />
+      <SolidColorBrush x:Key="SurfaceVariantBrush" Color="#e9ecef" />
+      <SolidColorBrush x:Key="PrimaryBrush" Color="#1976d2" />
+      <SolidColorBrush x:Key="PrimaryVariantBrush" Color="#1565c0" />
+      <SolidColorBrush x:Key="SecondaryBrush" Color="#424242" />
+      <SolidColorBrush x:Key="AccentBrush" Color="#ff5722" />
+      <SolidColorBrush x:Key="TextBrush" Color="#212121" />
+      <SolidColorBrush x:Key="TextSecondaryBrush" Color="#757575" />
+      <SolidColorBrush x:Key="TextDisabledBrush" Color="#bdbdbd" />
+      <SolidColorBrush x:Key="BorderBrush" Color="#e0e0e0" />
+      <SolidColorBrush x:Key="BorderFocusBrush" Color="#1976d2" />
+      <SolidColorBrush x:Key="HoverBrush" Color="#f5f5f5" />
+      <SolidColorBrush x:Key="SelectedBrush" Color="#e3f2fd" />
+      <SolidColorBrush x:Key="PressedBrush" Color="#bbdefb" />
+      <SolidColorBrush x:Key="DisabledBrush" Color="#f5f5f5" />
+      <SolidColorBrush x:Key="ErrorBrush" Color="#d32f2f" />
+      <SolidColorBrush x:Key="WarningBrush" Color="#f57c00" />
+      <SolidColorBrush x:Key="SuccessBrush" Color="#388e3c" />
+      <SolidColorBrush x:Key="InfoBrush" Color="#1976d2" />
+      <SolidColorBrush x:Key="HexHeaderBeginBrush" Color="#f5f5f5" />
+      <SolidColorBrush x:Key="HexHeaderEndBrush" Color="#e9ecef" />
+      <SolidColorBrush x:Key="HexHeaderSeparatorBrush" Color="#e0e0e0" />
+      <SolidColorBrush x:Key="HexAddressBrush" Color="#1976d2" />
+      <SolidColorBrush x:Key="HexTextBrush" Color="#212121" />
+      <SolidColorBrush x:Key="HexAsciiBrush" Color="#7b1fa2" />
+      <SolidColorBrush x:Key="HexRowBrush" Color="#ffffff" />
+      <SolidColorBrush x:Key="HexAlternateRowBrush" Color="#fafafa" />
+      <SolidColorBrush x:Key="HexHeaderTextBrush" Color="#616161" />
+      <SolidColorBrush x:Key="HexSelectionBgBrush" Color="#bbdefb" />
+      <SolidColorBrush x:Key="HexSelectionFgBrush" Color="#212121" />
+      <SolidColorBrush x:Key="HexHighlightBgBrush" Color="#fff9c4" />
+      <SolidColorBrush x:Key="HexHighlightFgBrush" Color="#212121" />
+      <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#ffffff" />
+      <SolidColorBrush x:Key="CodeTextBrush" Color="#212121" />
+      <SolidColorBrush x:Key="CodeLineNumberBackgroundBrush" Color="#f5f5f5" />
+      <SolidColorBrush x:Key="CodeLineNumberTextBrush" Color="#757575" />
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <Style Selector="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+
+    <Style Selector="Label">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+
+    <Style Selector="Button">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="MinWidth" Value="60" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button:pointerover">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+    </Style>
+    <Style Selector="Button:pressed">
+      <Setter Property="Background" Value="{DynamicResource PressedBrush}" />
+    </Style>
+    <Style Selector="Button:disabled">
+      <Setter Property="Background" Value="{DynamicResource DisabledBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextDisabledBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
+
+    <Style Selector="TextBox">
+      <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,4" />
+      <Setter Property="MinHeight" Value="26" />
+    </Style>
+    <Style Selector="TextBox:focus">
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderFocusBrush}" />
+    </Style>
+
+    <Style Selector="ComboBox">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="MinHeight" Value="26" />
+    </Style>
+
+    <Style Selector="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="MinHeight" Value="22" />
+    </Style>
+
+    <Style Selector="Menu">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="Padding" Value="10,5" />
+    </Style>
+    <Style Selector="MenuItem:pointerover /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="MenuItem:selected /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    </Style>
+
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="4" />
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    </Style>
+
+    <Style Selector="ProgressBar">
+      <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Height" Value="22" />
+    </Style>
+
+    <Style Selector="ScrollBar">
+      <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+      <Setter Property="Width" Value="14" />
+    </Style>
+
+    <Style Selector="TabControl">
+      <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+
+    <!-- Viewer tabs: keep the strip on a single row and scroll horizontally when
+         it overflows. The stock Fluent template puts the ItemsPresenter straight
+         into a DockPanel, so long tab lists used to wrap onto extra rows. -->
+    <Style Selector="TabControl.viewer-tabs">
+      <Setter Property="ItemsPanel">
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+      </Setter>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="{TemplateBinding CornerRadius}"
+                  Background="{TemplateBinding Background}"
+                  HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
+                  VerticalAlignment="{TemplateBinding VerticalAlignment}">
+            <DockPanel>
+              <ScrollViewer DockPanel.Dock="Top"
+                            HorizontalScrollBarVisibility="Auto"
+                            VerticalScrollBarVisibility="Disabled">
+                <ItemsPresenter Name="PART_ItemsPresenter"
+                                ItemsPanel="{TemplateBinding ItemsPanel}" />
+              </ScrollViewer>
+              <ContentPresenter Name="PART_SelectedContentHost"
+                                Margin="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                Content="{TemplateBinding SelectedContent}"
+                                ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+            </DockPanel>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="TabItem">
+      <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="TabItem:selected">
+      <Setter Property="Background" Value="{DynamicResource BackgroundBrush}" />
+    </Style>
+    <Style Selector="TabItem:pointerover">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+
+    <Style Selector="ToolTip">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
+  </Application.Styles>
+</Application>

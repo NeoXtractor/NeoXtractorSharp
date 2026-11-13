@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/NeoXtractor.Cli/NeoXtractor.Cli.csproj" />
+  <Project Path="src/NeoXtractor.Core/NeoXtractor.Core.csproj" />
+  <Project Path="src/NeoXtractor.Gui/NeoXtractor.Gui.csproj" />
+</Solution>

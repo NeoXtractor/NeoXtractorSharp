@@ -1,0 +1,557 @@
+using System.Buffers.Binary;
+using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Formats;
+using NeoXtractor.Core.Id5Mapping;
+using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Npk;
+
+namespace NeoXtractor.Core.Wpk;
+
+/// <summary>
+/// Reader for SKPW IDX + WPK packages and standalone FKPW WPK files.
+/// Ported from core/wpk/wpk_file.py.
+/// </summary>
+public sealed class IdxWpkFile : IArchiveReader
+{
+    private readonly Dictionary<uint, FileStream?> _wpkCache = [];
+    private readonly Dictionary<string, FileStream?> _altHandleCache = [];
+    private bool _disposed;
+
+    public string FilePath { get; }
+    public string ArchiveType => Mode == "idx" ? "SKPW IDX" : "FKPW WPK";
+    public NpkReadOptions Options { get; }
+    public bool MergeCounterpart { get; }
+    public bool RestorePaths { get; }
+
+    public Dictionary<int, NpkEntry> Entries { get; } = [];
+    public List<NpkIndex> Indices { get; } = [];
+    IReadOnlyList<NpkIndex> IArchiveReader.Indices => Indices;
+    public int FileCount { get; internal set; }
+    public string Mode { get; private set; } = string.Empty;
+    public string? IdxPath { get; private set; }
+    public string? WpkPath { get; private set; }
+    public string BaseDir { get; }
+    public string BaseStem { get; }
+    public string? CounterpartIdxPath { get; private set; }
+    public long WpkSize { get; private set; }
+
+    public int MissingEntryCount { get; private set; }
+    public int PartialEntryCount { get; private set; }
+    public int OtherErrorCount { get; private set; }
+
+    public WpkPathResolver PathResolver { get; }
+    public Dictionary<uint, string> CustomWpkPaths { get; } = [];
+
+    private readonly SlotFileResolver _slotFileResolver;
+    private readonly WpkPayloadProcessor _payloadProcessor = new();
+
+    public IdxWpkFile(string filePath, NpkReadOptions? options = null,
+        bool mergeCounterpart = false, bool restorePaths = false)
+    {
+        FilePath = filePath;
+        Options = options ?? new NpkReadOptions();
+        MergeCounterpart = mergeCounterpart;
+        RestorePaths = restorePaths;
+        BaseDir = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? ".";
+        BaseStem = Path.GetFileNameWithoutExtension(filePath);
+        PathResolver = new WpkPathResolver(this);
+        _slotFileResolver = new SlotFileResolver(this);
+
+        Span<byte> magic = stackalloc byte[4];
+        using (var probe = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            probe.ReadExactly(magic);
+        }
+
+        if (magic.SequenceEqual(WpkConstants.IdxMagic))
+        {
+            Mode = "idx";
+            IdxPath = filePath;
+            Log.Info($"Opening IDX file: {IdxPath}");
+            using var file = new FileStream(IdxPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            FileCount = IdxReader.ReadHeader(file);
+            Indices.AddRange(IdxReader.ReadIdxIndices(file, FileCount));
+            if (MergeCounterpart)
+            {
+                MergeCounterpartIdx();
+            }
+        }
+        else if (magic.SequenceEqual(WpkConstants.WpkMagic))
+        {
+            Mode = "wpk";
+            WpkPath = filePath;
+            Log.Info($"Opening standalone WPK file: {WpkPath}");
+            using var file = new FileStream(WpkPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            WpkSize = WpkStandalone.ReadHeader(file);
+            Indices.AddRange(WpkStandalone.ScanIndices(file));
+            FileCount = Indices.Count;
+            CustomWpkPaths[0] = WpkPath;
+        }
+        else
+        {
+            throw new InvalidDataException($"Unsupported IDX/WPK file type: {filePath}");
+        }
+
+        if (Mode == "idx" && RestorePaths)
+        {
+            PathRestorer.RestoreArchivePaths(this);
+        }
+    }
+
+    /// <summary>
+    /// Re-run path restoration with the given .thy tables (base first) and an
+    /// optional path_index.bin (null keeps the bundled one).
+    /// </summary>
+    public int ApplyPathMapping(IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null)
+    {
+        if (Mode != "idx")
+        {
+            return 0;
+        }
+        var restored = PathRestorer.RestoreArchivePaths(this, thyPaths, pathIndexPath);
+        foreach (var (index, entry) in Entries)
+        {
+            if (index < Indices.Count)
+            {
+                entry.Filename = Indices[index].Filename;
+            }
+        }
+        return restored;
+    }
+
+    private static List<NpkIndex> ReadIdxRecords(string idxPath)
+    {
+        var records = new List<NpkIndex>();
+        using var file = new FileStream(idxPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Span<byte> magic = stackalloc byte[4];
+        file.ReadExactly(magic);
+        if (!magic.SequenceEqual(WpkConstants.IdxMagic))
+        {
+            throw new InvalidDataException($"Not a valid WPKS (.idx) file: {idxPath}");
+        }
+        file.Seek(0x0C, SeekOrigin.Begin);
+        var count = (int)BinaryReaderEx.ReadUInt32(file);
+        var recSize = IdxReader.DetectIdxRecSize(file, count);
+        file.Seek(WpkConstants.IdxHeadSize, SeekOrigin.Begin);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = new byte[recSize];
+            file.ReadExactly(rec);
+            var (rawHash, pkgId, fileOffset, payloadSize, hdrSize) = IdxReader.ParseIdxRecord(rec, recSize);
+            records.Add(new NpkIndex
+            {
+                RawHashHex = Convert.ToHexString(rawHash).ToLowerInvariant(),
+                PkgId = pkgId,
+                FileOffset = fileOffset,
+                FileLength = (uint)(hdrSize + payloadSize),
+                FileOriginalLength = (uint)(hdrSize + payloadSize),
+                HdrSize = hdrSize,
+                PayloadSize = payloadSize,
+            });
+        }
+        return records;
+    }
+
+    /// <summary>
+    /// Overlay this IDX with its counterpart (base &lt;root&gt;/res &lt;-&gt; hot &lt;root&gt;/Documents/res).
+    /// Hot rows win on identical md5.
+    /// </summary>
+    private void MergeCounterpartIdx()
+    {
+        var idxDir = Path.GetDirectoryName(Path.GetFullPath(IdxPath ?? FilePath))!;
+        var name = Path.GetFileName(IdxPath ?? FilePath)!;
+        var parent = Path.GetDirectoryName(idxDir)!;
+        var isHot = string.Equals(Path.GetFileName(parent), "documents", StringComparison.OrdinalIgnoreCase);
+        var counterpartDir = isHot
+            ? Path.Combine(Path.GetDirectoryName(parent)!, Path.GetFileName(idxDir))
+            : Path.Combine(parent, "Documents", Path.GetFileName(idxDir));
+        var counterpart = Path.Combine(counterpartDir, name);
+        if (!File.Exists(counterpart))
+        {
+            return;
+        }
+
+        List<NpkIndex> records;
+        try
+        {
+            records = ReadIdxRecords(counterpart);
+        }
+        catch (Exception exc)
+        {
+            Log.Error($"Failed to read counterpart IDX {counterpart}: {exc.Message}");
+            return;
+        }
+
+        var current = Indices.ToDictionary(i => i.RawHashHex, StringComparer.OrdinalIgnoreCase);
+        var added = 0;
+        var replaced = 0;
+        foreach (var rec in records)
+        {
+            if (current.TryGetValue(rec.RawHashHex, out var index))
+            {
+                if (!isHot)
+                {
+                    // Counterpart is the hot package: its version wins.
+                    index.PkgId = rec.PkgId;
+                    index.FileOffset = rec.FileOffset;
+                    index.FileLength = rec.FileLength;
+                    index.FileOriginalLength = rec.FileLength;
+                    index.HdrSize = rec.HdrSize;
+                    index.PayloadSize = rec.PayloadSize;
+                    index.AltDir = counterpartDir;
+                    replaced++;
+                }
+                continue;
+            }
+
+            var newIndex = new NpkIndex
+            {
+                FileSignature = Convert.ToUInt64(rec.RawHashHex[..16], 16),
+                FileOffset = rec.FileOffset,
+                FileLength = rec.FileLength,
+                FileOriginalLength = rec.FileLength,
+                Filename = rec.RawHashHex,
+                PkgId = rec.PkgId,
+                HdrSize = rec.HdrSize,
+                PayloadSize = rec.PayloadSize,
+                RawHashHex = rec.RawHashHex,
+                AltDir = counterpartDir,
+            };
+            Indices.Add(newIndex);
+            current[rec.RawHashHex] = newIndex;
+            added++;
+        }
+
+        FileCount = Indices.Count;
+        CounterpartIdxPath = counterpart;
+        Log.Info($"IDX overlay: merged {counterpart} ({added} added, {replaced} replaced, {Indices.Count} rows total)");
+    }
+
+    private FileStream? GetAltWpkHandle(string? altDir, uint pkgId)
+    {
+        if (altDir is null)
+        {
+            return PathResolver.GetWpkHandle(pkgId);
+        }
+        var key = $"{altDir}|{pkgId}";
+        if (_altHandleCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
+        FileStream? handle = null;
+        var candidates = new List<string>
+        {
+            Path.Combine(altDir, $"{BaseStem}{WpkPathResolver.PkgName(pkgId)}.wpk"),
+            Path.Combine(altDir, $"{BaseStem}_{WpkPathResolver.PkgName(pkgId)}.wpk"),
+        };
+        if (Directory.Exists(altDir))
+        {
+            foreach (var entry in Directory.EnumerateFiles(altDir))
+            {
+                if (WpkPathResolver.ParseWpkSuffix(Path.GetFileName(entry), BaseStem) == pkgId)
+                {
+                    candidates.Add(entry);
+                }
+            }
+        }
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+            {
+                handle = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read);
+                break;
+            }
+        }
+        _altHandleCache[key] = handle;
+        return handle;
+    }
+
+    public bool IsEntryLoaded(int index) => Entries.ContainsKey(index);
+
+    public bool HasEntryData(int index) =>
+        Entries.TryGetValue(index, out var entry) && !entry.DataReleased;
+
+    public void ReleaseEntryData(int index)
+    {
+        if (Entries.TryGetValue(index, out var entry))
+        {
+            entry.ReleaseData();
+        }
+    }
+
+    public NpkEntry? FindEntryByName(string path)
+    {
+        path = path.Replace("/", "\\").Split('.', 2)[0];
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            if (Entries.TryGetValue(i, out var entry) && entry.Basename.Contains(path))
+            {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    public NpkEntry? FindEntryById(int index)
+    {
+        if (index >= 0 && index < Indices.Count && Entries.TryGetValue(index, out var entry))
+        {
+            return entry;
+        }
+        if (index < 0 || index >= Indices.Count)
+        {
+            var failed = new NpkEntry();
+            Log.Critical($"Entry index out of range: {index}");
+            failed.DataFlags |= NpkEntryDataFlags.Error;
+            return failed;
+        }
+        return null;
+    }
+
+    /// <summary>Load an entry into the cache (load_entry).</summary>
+    public NpkEntry LoadEntry(int index)
+    {
+        var entry = new NpkEntry();
+        var idx = Indices[index];
+
+        entry.IsSlotFile = false;
+        entry.SourceMode = Mode;
+        entry.Stage1Decoded = false;
+        entry.Stage1Tag = null;
+
+        entry.FileSignature = idx.FileSignature;
+        entry.FileOffset = idx.FileOffset;
+        entry.FileLength = idx.FileLength;
+        entry.FileOriginalLength = idx.FileOriginalLength;
+        entry.Zcrc = idx.Zcrc;
+        entry.Crc = idx.Crc;
+        entry.ZipFlag = idx.ZipFlag;
+        entry.EncryptFlag = idx.EncryptFlag;
+        entry.FileStructure = idx.FileStructure;
+        entry.Filename = idx.Filename;
+        entry.PkgId = idx.PkgId;
+        entry.HdrSize = idx.HdrSize;
+        entry.PayloadSize = idx.PayloadSize;
+        entry.RawHashHex = idx.RawHashHex;
+        entry.AltDir = idx.AltDir;
+
+        try
+        {
+            LoadEntryData(entry);
+        }
+        catch (FileNotFoundException)
+        {
+            MarkLoadError(entry, "resource is missing or located in a different resource pack",
+                "deleted_or_in_other_pack");
+            MissingEntryCount++;
+            Entries[index] = entry;
+            return entry;
+        }
+        catch (EndOfStreamException)
+        {
+            MarkLoadError(entry, "resource data is incomplete, possibly due to a corrupted pack or mismatched index",
+                "partial_or_mismatched");
+            PartialEntryCount++;
+            Entries[index] = entry;
+            return entry;
+        }
+        catch (Exception exc)
+        {
+            Log.Error($"Failed to load IDX/WPK entry {index}: {exc.Message}");
+            MarkLoadError(entry, exc.Message, "other");
+            OtherErrorCount++;
+            Entries[index] = entry;
+            return entry;
+        }
+
+        if (!entry.Filename.Contains('.'))
+        {
+            entry.Filename = $"{entry.Filename}.{entry.Extension}";
+        }
+        entry.State = NpkEntryState.Cached;
+        Entries[index] = entry;
+        return entry;
+    }
+
+    private static void MarkLoadError(NpkEntry entry, string message, string reason)
+    {
+        entry.Data = [];
+        entry.Extension = "bin";
+        entry.Category = Detection.GetFileCategory(entry.Extension);
+        entry.DataFlags |= NpkEntryDataFlags.Error;
+        entry.FormatMetadata["load_error"] = message;
+        entry.FormatMetadata["missing_reason"] = reason;
+        entry.State = NpkEntryState.Cached;
+    }
+
+    private void LoadEntryData(NpkEntry entry)
+    {
+        var pkgId = entry.PkgId;
+        byte[]? rawData;
+        byte[] payload;
+
+        if (Mode == "idx" && WpkPathResolver.IsSlotFilePkg(pkgId))
+        {
+            rawData = _slotFileResolver.ReadSlotFileData(entry);
+            if (rawData is null)
+            {
+                throw new FileNotFoundException(
+                    $"Missing slot_file for pkg_id={pkgId} in {PathResolver.GetSlotFileDir()}");
+            }
+            entry.IsSlotFile = true;
+            entry.SourceMode = "slot_file";
+            entry.FileLength = (uint)rawData.Length;
+            entry.FileOriginalLength = (uint)rawData.Length;
+            var payloadSize = (long)entry.PayloadSize;
+            if (payloadSize <= 0)
+            {
+                payloadSize = rawData.Length;
+            }
+            var window = WpkPayloadWindow.Resolve(
+                (absOff, length) => Slice(rawData, (int)absOff, length),
+                0, payloadSize, entry.HdrSize);
+            payload = window.Payload;
+        }
+        else
+        {
+            var handle = GetAltWpkHandle(entry.AltDir, pkgId);
+            if (handle is null)
+            {
+                throw new FileNotFoundException($"Missing WPK for pkg_id={pkgId} in {entry.AltDir ?? BaseDir}");
+            }
+
+            var hdrSize = (long)entry.HdrSize;
+            var payloadSize = (long)entry.PayloadSize;
+            if (payloadSize <= 0 && entry.FileLength > 0)
+            {
+                payloadSize = Math.Max(0, entry.FileLength - hdrSize);
+            }
+            var span = (int)Math.Max(payloadSize + hdrSize, WpkConstants.MinEmbeddedHeaderSize);
+
+            rawData = ReadAt(handle, (long)entry.FileOffset, span);
+            if (rawData.Length == 0)
+            {
+                throw new FileNotFoundException(
+                    $"{entry.Filename}: resource is missing or located in a different resource pack");
+            }
+
+            var window = WpkPayloadWindow.Resolve(
+                (absOff, length) => ReadAt(handle, absOff, length),
+                entry.FileOffset, payloadSize, hdrSize);
+            if (window.Payload.Length == 0)
+            {
+                throw new EndOfStreamException(
+                    $"Failed to read entry data: expected {payloadSize} bytes, got 0");
+            }
+            if (window.Payload.Length < payloadSize)
+            {
+                Log.Warning($"Short payload for {entry.Filename} pkg={pkgId}: expected {payloadSize}, got {window.Payload.Length}");
+            }
+            entry.PayloadWindowSource = window.Source;
+            payload = window.Payload;
+        }
+
+        entry.RawData = rawData;
+        entry.PayloadData = payload;
+
+        var stage1Context = $"{entry.Filename} pkg={pkgId} source={entry.SourceMode}";
+        var usedSkipHeaderDecode = false;
+        byte[] processed;
+        bool decoded;
+        int? tag;
+        if (entry.IsSlotFile)
+        {
+            var auto = _payloadProcessor.DecodeSlotPayloadAuto(payload, stage1Context);
+            processed = auto.Data;
+            decoded = auto.Decoded;
+            tag = auto.Tag;
+            usedSkipHeaderDecode = auto.SkipHeaderDecode;
+        }
+        else
+        {
+            var stage1 = WpkDecryption.TryDecodePayloadStage1(payload, stage1Context, skipHeaderDecode: false);
+            processed = stage1.Data;
+            decoded = stage1.Decoded;
+            tag = stage1.Tag;
+        }
+
+        entry.Stage1Decoded = decoded;
+        entry.Stage1Tag = tag;
+        entry.Stage1SkipHeaderDecode = usedSkipHeaderDecode;
+        entry.Data = decoded ? processed : payload;
+
+        entry.NoneHeaderStripped = false;
+        entry.DtszUnpacked = false;
+        entry.EnonHeaderStripped = false;
+        entry.CoblUnpacked = false;
+        entry.UnwrapLayers.Clear();
+        _payloadProcessor.UnwrapNestedPayloads(entry, stage1Context);
+
+        entry.FileLength = (uint)entry.Data.Length;
+        entry.FileOriginalLength = (uint)entry.Data.Length;
+
+        if (!Detection.IsBinary(entry.Data))
+        {
+            entry.DataFlags |= NpkEntryDataFlags.Text;
+        }
+
+        var dataBeforeProcess = entry.Data;
+        var sourceExt = Detection.GetExt(entry.Data, entry.DataFlags);
+        entry.SourceExtension = sourceExt;
+
+        var processedByFormat = FormatRegistry.ProcessEntryWithProcessors(entry);
+        if (processedByFormat && !Detection.IsBinary(entry.Data))
+        {
+            entry.DataFlags |= NpkEntryDataFlags.Text;
+        }
+
+        entry.Extension = ReferenceEquals(entry.Data, dataBeforeProcess)
+            ? sourceExt
+            : Detection.GetExt(entry.Data, entry.DataFlags);
+        entry.Category = Detection.GetFileCategory(entry.Extension);
+
+        Log.Debug($"Loaded IDX/WPK entry: {entry.Filename} pkg={pkgId} off=0x{entry.FileOffset:X} " +
+                  $"len={entry.Data.Length} ext={entry.Extension} mode={Mode} stage1={decoded} " +
+                  $"unwrap={(entry.UnwrapLayers.Count > 0 ? string.Join(",", entry.UnwrapLayers) : "-")}");
+    }
+
+    private static byte[] Slice(byte[] data, int offset, int length)
+    {
+        if (offset < 0 || offset >= data.Length || length <= 0)
+        {
+            return [];
+        }
+        var available = Math.Min(length, data.Length - offset);
+        return data[offset..(offset + available)];
+    }
+
+    private static byte[] ReadAt(FileStream handle, long offset, int length)
+    {
+        if (length <= 0 || offset < 0 || offset >= handle.Length)
+        {
+            return [];
+        }
+        handle.Seek(offset, SeekOrigin.Begin);
+        var available = (int)Math.Min(length, handle.Length - offset);
+        var buffer = new byte[available];
+        var read = handle.Read(buffer, 0, available);
+        return read == available ? buffer : buffer[..read];
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        PathResolver.Close();
+        foreach (var handle in _altHandleCache.Values)
+        {
+            handle?.Dispose();
+        }
+        _altHandleCache.Clear();
+        _wpkCache.Clear();
+    }
+}

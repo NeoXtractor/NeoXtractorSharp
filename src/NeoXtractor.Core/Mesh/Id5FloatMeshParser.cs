@@ -1,0 +1,370 @@
+using System.Buffers.Binary;
+using System.Text;
+using NeoXtractor.Core.Infrastructure;
+
+namespace NeoXtractor.Core.Mesh;
+
+/// <summary>
+/// Parser for the Identity V / NeoX v4 meshes whose vertex attributes are plain
+/// floats. MeshParser0's identify_mesh_type() has no v4 branch (it returns -1),
+/// while EggPartyMeshParser expects a 115-bit packed geometry block, so neither
+/// can read these files.
+/// </summary>
+public sealed class Id5FloatMeshParser
+{
+    private const uint MeshMagic = 0xBBC88034;
+    private const int MaxVertexCount = 500000;
+    private const int MaxFaceCount = 250000;
+    private const int MaxBoneCount = 20000;
+
+    private readonly record struct Submesh(uint VertexCount, uint FaceCount, byte UvLayers, byte ColorLength);
+
+    private sealed class Header
+    {
+        public int HasBones;
+        public int BoneCount;
+        public List<int> Parents = [];
+        public List<string> Names = [];
+        public List<Matrix4> Matrices = [];
+        public List<Submesh> Submeshes = [];
+        public int VertexCount;
+        public int FaceCount;
+        public int DataStart;
+        public int EndOffset;
+    }
+
+    public MeshData Parse(byte[] data)
+    {
+        var header = ReadHeader(data);
+        var vertexCount = header.VertexCount;
+        var faceCount = header.FaceCount;
+
+        long uvTotal = 0;
+        long colorTotal = 0;
+        foreach (var submesh in header.Submeshes)
+        {
+            uvTotal += (long)submesh.UvLayers * submesh.VertexCount;
+            colorTotal += (long)submesh.ColorLength * submesh.VertexCount;
+        }
+
+        // position float3, normal float3, u16 tag, tangent float3, faces, UV, color.
+        var facesOffset = (long)header.DataStart + 36L * vertexCount + 2;
+        var uvOffset = facesOffset + 6L * faceCount;
+        var knownEnd = uvOffset + 8L * uvTotal + 4L * colorTotal;
+        if (knownEnd > header.EndOffset || knownEnd > data.Length)
+        {
+            throw new InvalidDataException("v4 float section blocks overran the file");
+        }
+
+        var faces = new int[faceCount, 3];
+        var faceStart = (int)facesOffset;
+        for (var i = 0; i < faceCount * 3; i++)
+        {
+            var index = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(faceStart + i * 2, 2));
+            if (index >= vertexCount)
+            {
+                throw new InvalidDataException("v4 float face index out of range");
+            }
+
+            faces[i / 3, i % 3] = index;
+        }
+
+        var positions = new double[vertexCount, 3];
+        var normals = new double[vertexCount, 3];
+        var normalTotal = 0.0;
+        for (var i = 0; i < vertexCount * 3; i++)
+        {
+            var position = BinaryPrimitives.ReadSingleLittleEndian(
+                data.AsSpan(header.DataStart + i * 4, 4));
+            var normal = BinaryPrimitives.ReadSingleLittleEndian(
+                data.AsSpan(header.DataStart + 12 * vertexCount + i * 4, 4));
+            if (!float.IsFinite(position))
+            {
+                throw new InvalidDataException("v4 float position is not finite");
+            }
+
+            if (!float.IsFinite(normal))
+            {
+                normal = 0f;
+            }
+
+            positions[i / 3, i % 3] = position;
+            normals[i / 3, i % 3] = normal;
+            normalTotal += Math.Abs(normal);
+        }
+
+        if (normalTotal < 1e-6)
+        {
+            ComputeFaceNormals(positions, faces, normals, vertexCount, faceCount);
+        }
+
+        Log.Info(
+            $"MESH: id5/v4-float | VERTS: {vertexCount} | FACES: {faceCount} | " +
+            $"UV: {uvTotal} | TAIL: {header.EndOffset - knownEnd}");
+
+        var mesh = new Mesh { Vertexes = vertexCount, Faces = faceCount };
+        for (var vertex = 0; vertex < vertexCount; vertex++)
+        {
+            mesh.Position.Add([positions[vertex, 0], positions[vertex, 1], positions[vertex, 2]]);
+            mesh.Normal.Add([normals[vertex, 0], normals[vertex, 1], normals[vertex, 2]]);
+        }
+
+        for (var face = 0; face < faceCount; face++)
+        {
+            mesh.Face.Add([faces[face, 0], faces[face, 1], faces[face, 2]]);
+        }
+
+        var uvStart = (int)uvOffset;
+        for (var i = 0; i < uvTotal; i++)
+        {
+            var u = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(uvStart + i * 8, 4));
+            var v = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(uvStart + i * 8 + 4, 4));
+            mesh.Uv.Add([float.IsFinite(u) ? u : 0.0, float.IsFinite(v) ? v : 0.0]);
+        }
+
+        var bones = new Bones
+        {
+            HasBones = header.HasBones != 0 ? 1 : 0,
+            Count = header.BoneCount,
+        };
+        bones.Parents.AddRange(header.Parents);
+        bones.Names.AddRange(header.Names);
+        bones.Matrix.AddRange(header.Matrices);
+        for (var vertex = 0; vertex < vertexCount; vertex++)
+        {
+            // The trailing block after the colour data is not decoded yet, so the
+            // skin is exported as a static mesh with neutral weights.
+            bones.Joints.Add([0, 0, 0, 0]);
+            bones.Weights.Add([1.0, 0.0, 0.0, 0.0]);
+        }
+
+        return new MeshData { Version = 4, Type = 1, Mesh = mesh, Bones = bones };
+    }
+
+    /// <summary>
+    /// Walks the standard NeoX v4 header: 16-bit bone parents (when detected),
+    /// the absolute geometry end offset, the submesh offset table and the totals.
+    /// </summary>
+    private static Header ReadHeader(byte[] data)
+    {
+        if (data.Length < 16 || BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) != MeshMagic)
+        {
+            throw new InvalidDataException("not a NeoX mesh file");
+        }
+
+        var f = new ByteReader(data);
+        _ = f.ReadUInt32(); // magic
+        var version = f.ReadUInt16();
+        _ = f.ReadUInt16(); // always 0x0500
+        var hasBones = f.ReadUInt16();
+        _ = f.ReadUInt16(); // always 0x0000
+        if (version != 4)
+        {
+            throw new InvalidDataException($"unsupported mesh version {version}");
+        }
+
+        var header = new Header { HasBones = hasBones };
+        if (hasBones is 1 or 4)
+        {
+            var boneCount = f.ReadUInt16();
+            if (boneCount == 0 || boneCount > MaxBoneCount)
+            {
+                throw new InvalidDataException($"implausible bone count {boneCount}");
+            }
+
+            header.BoneCount = boneCount;
+            var parents16 = BonesIs16(f, boneCount);
+            var unused = parents16 ? 0xFFFF : 0xFF;
+            for (var i = 0; i < boneCount; i++)
+            {
+                var parent = parents16 ? f.ReadUInt16() : f.ReadUInt8();
+                header.Parents.Add(parent == unused ? -1 : parent);
+            }
+
+            for (var i = 0; i < boneCount; i++)
+            {
+                var raw = f.ReadBytes(32);
+                var terminator = Array.IndexOf(raw, (byte)0);
+                var name = Encoding.UTF8.GetString(raw, 0, terminator < 0 ? 32 : terminator);
+                header.Names.Add(name.Replace(" ", "_"));
+            }
+
+            var boneExtraInfo = f.ReadUInt8();
+            if (boneExtraInfo != 0)
+            {
+                f.Seek(28 * boneCount, SeekOrigin.Current);
+            }
+
+            for (var i = 0; i < boneCount; i++)
+            {
+                var values = new double[16];
+                for (var k = 0; k < 16; k++)
+                {
+                    values[k] = f.ReadFloat();
+                }
+
+                header.Matrices.Add(new Matrix4(values));
+            }
+
+            var flag1 = f.ReadUInt8();
+            if (flag1 != 0)
+            {
+                throw new InvalidDataException($"unexpected flag after bone block: {flag1}");
+            }
+        }
+
+        var ending = (int)f.ReadUInt32();
+        if (ending <= f.Position || ending > data.Length)
+        {
+            throw new InvalidDataException($"implausible geometry end offset {ending}");
+        }
+
+        header.EndOffset = ending;
+        f.Seek(ending, SeekOrigin.Begin);
+        var meshesInside = f.ReadUInt16();
+        if (meshesInside == 0 || meshesInside > 64)
+        {
+            throw new InvalidDataException($"implausible submesh count {meshesInside}");
+        }
+
+        var mainOffset = (int)f.ReadUInt32();
+        for (var i = 1; i < meshesInside; i++)
+        {
+            _ = f.ReadUInt32();
+        }
+
+        if (mainOffset < 0 || mainOffset + 12 > data.Length)
+        {
+            throw new InvalidDataException($"implausible submesh table offset {mainOffset}");
+        }
+
+        f.Seek(mainOffset, SeekOrigin.Begin);
+
+        uint totalVertices = 0;
+        uint totalFaces = 0;
+        for (var guard = 0; guard < 4096; guard++)
+        {
+            if (f.Position + 12 > data.Length)
+            {
+                throw new InvalidDataException("submesh table overran the file");
+            }
+
+            var vertices = f.ReadUInt32();
+            var faceCount = f.ReadUInt32();
+            var uvLayers = f.ReadUInt8();
+            var colorLength = f.ReadUInt8();
+            var mustBeOne = f.ReadUInt16();
+            header.Submeshes.Add(new Submesh(vertices, faceCount, uvLayers, colorLength));
+
+            if (mustBeOne == 1)
+            {
+                var secondGroup = f.Position;
+                var repeatedVertices = f.ReadUInt32();
+                var repeatedFaces = f.ReadUInt32();
+                var remaining = ending - f.Position;
+                var plausible = repeatedVertices > 0 && repeatedFaces > 0 &&
+                                repeatedVertices <= MaxVertexCount && repeatedFaces <= MaxFaceCount &&
+                                (long)repeatedVertices * 12 + (long)repeatedFaces * 6 <= remaining;
+                if (plausible)
+                {
+                    totalVertices = repeatedVertices;
+                    totalFaces = repeatedFaces;
+                }
+                else
+                {
+                    f.Seek(secondGroup, SeekOrigin.Begin);
+                    totalVertices = vertices;
+                    totalFaces = faceCount;
+                }
+
+                break;
+            }
+
+            f.Seek(-2, SeekOrigin.Current);
+        }
+
+        if (totalVertices == 0 || totalVertices > MaxVertexCount ||
+            totalFaces == 0 || totalFaces > MaxFaceCount)
+        {
+            throw new InvalidDataException("implausible vertex/face totals");
+        }
+
+        header.VertexCount = (int)totalVertices;
+        header.FaceCount = (int)totalFaces;
+        header.DataStart = f.Position;
+        return header;
+    }
+
+    /// <summary>Same heuristic as MeshParser0's bones_is_16(), with EOF guards.</summary>
+    private static bool BonesIs16(ByteReader f, int bones)
+    {
+        var start = f.Position;
+        f.Seek(bones, SeekOrigin.Current);
+        var count = 0;
+        while (f.PeekOrZero() != 0 && count <= 64)
+        {
+            count++;
+        }
+
+        if (count == 0 || count > 32)
+        {
+            f.Seek(start, SeekOrigin.Begin);
+            return true;
+        }
+
+        while (f.PeekOrZero() == 0 && count <= 4096)
+        {
+            count++;
+        }
+
+        f.Seek(start, SeekOrigin.Begin);
+        return count != 31;
+    }
+
+    private static void ComputeFaceNormals(
+        double[,] positions,
+        int[,] faces,
+        double[,] normals,
+        int vertexCount,
+        int faceCount)
+    {
+        for (var face = 0; face < faceCount; face++)
+        {
+            var i0 = faces[face, 0];
+            var i1 = faces[face, 1];
+            var i2 = faces[face, 2];
+            double ax = positions[i1, 0] - positions[i0, 0];
+            double ay = positions[i1, 1] - positions[i0, 1];
+            double az = positions[i1, 2] - positions[i0, 2];
+            double bx = positions[i2, 0] - positions[i0, 0];
+            double by = positions[i2, 1] - positions[i0, 1];
+            double bz = positions[i2, 2] - positions[i0, 2];
+            var nx = ay * bz - az * by;
+            var ny = az * bx - ax * bz;
+            var nz = ax * by - ay * bx;
+            for (var k = 0; k < 3; k++)
+            {
+                var index = faces[face, k];
+                normals[index, 0] += nx;
+                normals[index, 1] += ny;
+                normals[index, 2] += nz;
+            }
+        }
+
+        for (var vertex = 0; vertex < vertexCount; vertex++)
+        {
+            var length = Math.Sqrt(
+                normals[vertex, 0] * normals[vertex, 0] +
+                normals[vertex, 1] * normals[vertex, 1] +
+                normals[vertex, 2] * normals[vertex, 2]);
+            if (length == 0)
+            {
+                length = 1.0;
+            }
+
+            normals[vertex, 0] /= length;
+            normals[vertex, 1] /= length;
+            normals[vertex, 2] /= length;
+        }
+    }
+}
