@@ -141,6 +141,7 @@ public sealed class NbsViewer : ViewerBase
     {
         var video = Nbs.Parse(entry.Data);
         Stop();
+        DeletePreview();
         _video = video;
         _ivfBytes = Nbs.ToIvf(video);
 
@@ -249,6 +250,13 @@ public sealed class NbsViewer : ViewerBase
         try
         {
             _mediaPlayer?.Stop();
+            if (_mediaPlayer is not null)
+            {
+                // Detach before the caller disposes the Media: a player that
+                // still references a disposed Media breaks the D3D11 decoder
+                // (get_buffer() failed) when the next file starts.
+                _mediaPlayer.Media = null;
+            }
         }
         catch (Exception exception)
         {

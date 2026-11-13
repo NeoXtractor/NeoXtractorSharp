@@ -4,7 +4,7 @@
 //
 // The bundled codebook data comes from ww2ogg (https://github.com/hcs64/ww2ogg)
 // and is distributed under the license below; the same text ships as
-// LICENSE.ww2ogg.md next to this file.
+// licenses/LICENSE.ww2ogg.md in the project root.
 //
 // Copyright (c) 2002, Xiph.org Foundation
 // Copyright (c) 2009-2016, Adam Gashlin

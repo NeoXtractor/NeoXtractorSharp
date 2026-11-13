@@ -21,7 +21,7 @@
           Link="licenses\LICENSE"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
-    <None Include="..\NeoXtractor.Core\Audio\Wwise\LICENSE.ww2ogg.md"
+    <None Include="..\..\licenses\LICENSE.ww2ogg.md"
           Link="licenses\LICENSE.ww2ogg.md"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
