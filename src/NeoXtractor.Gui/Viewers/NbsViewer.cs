@@ -141,6 +141,7 @@ public sealed class NbsViewer : ViewerBase
     {
         var video = Nbs.Parse(entry.Data);
         Stop();
+        ReleasePlayer();
         DeletePreview();
         _video = video;
         _ivfBytes = Nbs.ToIvf(video);
@@ -164,7 +165,6 @@ public sealed class NbsViewer : ViewerBase
             return;
         }
 
-        _media?.Dispose();
         _media = new Media(_sharedLibVlc!, _previewPath, FromType.FromPath);
         _mediaPlayer!.Media = _media;
 
@@ -194,12 +194,8 @@ public sealed class NbsViewer : ViewerBase
     public override void UnloadFile()
     {
         Stop();
-        _media?.Dispose();
-        _media = null;
-        if (_mediaPlayer is not null)
-        {
-            _mediaPlayer.Media = null;
-        }
+        ReleasePlayer();
+        DeletePreview();
         _video = null;
         _ivfBytes = null;
         _info.Text = "No video loaded.";
@@ -267,6 +263,17 @@ public sealed class NbsViewer : ViewerBase
         _slider.Value = 0;
         _suppressSlider = false;
         _time.Text = $"{FormatTime(0)} / {FormatTime(_duration)}";
+    }
+
+    /// <summary>Tear the player down so the next file starts from a clean vout.</summary>
+    private void ReleasePlayer()
+    {
+        _videoView.MediaPlayer = null;
+        _mediaPlayer?.Dispose();
+        _mediaPlayer = null;
+        _media?.Dispose();
+        _media = null;
+        _playerReady = false;
     }
 
     private void Tick()
