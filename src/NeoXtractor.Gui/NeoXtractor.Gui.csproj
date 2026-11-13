@@ -48,6 +48,11 @@
           Link="licenses\LICENSE"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <!-- LibVLC runtime license (LGPL-2.1-or-later) used by audio/video playback. -->
+    <None Include="..\..\LICENSE.libvlc.md"
+          Link="licenses\LICENSE.libvlc.md"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- Game configs (XOR/AES keys, signature name maps) and theme/data assets are
