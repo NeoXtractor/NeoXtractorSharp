@@ -4,6 +4,7 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Npk;
+using NeoXtractor.Gui.Views;
 
 namespace NeoXtractor.Gui.Viewers;
 
@@ -14,11 +15,21 @@ public sealed class BnkViewer : ViewerBase
     private readonly ListBox _files = new();
     private readonly Button _saveAll = new() { Content = "Save All WEM Files", IsEnabled = false };
     private BnkContainer.Bnk? _container;
+    private ViewerTabWindow? _wemWindow;
 
     public BnkViewer()
     {
         _saveAll.Click += async (_, _) => await SaveAllAsync();
-        _files.DoubleTapped += (_, _) => _ = SaveSelectedAsync();
+        _files.DoubleTapped += (_, _) => OpenSelectedWem();
+
+        var menu = new ContextMenu();
+        var open = new MenuItem { Header = "Open in Audio Viewer" };
+        open.Click += (_, _) => OpenSelectedWem();
+        menu.Items.Add(open);
+        var save = new MenuItem { Header = "Save WEM File..." };
+        save.Click += async (_, _) => await SaveSelectedAsync();
+        menu.Items.Add(save);
+        _files.ContextMenu = menu;
 
         var layout = new Grid
         {
@@ -62,6 +73,46 @@ public sealed class BnkViewer : ViewerBase
         _message.Text = "No BNK file loaded.";
         _saveAll.IsEnabled = false;
     }
+
+    private void OpenSelectedWem()
+    {
+        if (_container is null || _files.SelectedItem is not string fileId)
+        {
+            return;
+        }
+
+        var content = _container.GetFileContent(fileId);
+        if (content is null)
+        {
+            _message.Text = $"File content for '{fileId}' not found.";
+            return;
+        }
+
+        if (_wemWindow is null)
+        {
+            var window = new ViewerTabWindow(() => new AudioViewer(), "Audio Viewer");
+            // A closed window cannot be shown again, so drop the instance and
+            // create a fresh one the next time a WEM is opened.
+            window.Closed += (_, _) => _wemWindow = null;
+            _wemWindow = window;
+        }
+
+        _wemWindow.Open(MakeWemEntry(fileId, content), null);
+        _wemWindow.Show();
+        _wemWindow.Activate();
+    }
+
+    private static NpkEntry MakeWemEntry(string fileId, byte[] content) => new()
+    {
+        Filename = $"{fileId}.wem",
+        Data = content,
+        Extension = "wem",
+        FileLength = (uint)content.Length,
+        FileOriginalLength = (uint)content.Length,
+        Category = Detection.GetFileCategory("wem"),
+        State = NpkEntryState.Cached,
+        IsSynthetic = true,
+    };
 
     private async Task SaveAllAsync()
     {
