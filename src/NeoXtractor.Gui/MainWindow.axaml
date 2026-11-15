@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:models="using:NeoXtractor.Gui.Models"
         xmlns:views="using:NeoXtractor.Gui.Views"
         x:Class="NeoXtractor.Gui.MainWindow"
         Title="NeoXtractor"
@@ -51,7 +52,7 @@
         </StackPanel>
 
         <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
-        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" Watermark="Search by filename..." />
+        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" PlaceholderText="Search by filename..." />
         <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
           <CheckBox x:Name="BinaryFilterCheckBox" Content="Binary Files" IsChecked="True" />
           <CheckBox Grid.Column="1" x:Name="TextFilterCheckBox" Content="Text Files" IsChecked="True" />
@@ -63,7 +64,7 @@
 
         <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple">
           <ListBox.ItemTemplate>
-            <DataTemplate>
+            <DataTemplate x:DataType="models:EntryRow">
               <Grid ColumnDefinitions="20,*" Background="{Binding Background}">
                 <Path Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
                       Stretch="Uniform" VerticalAlignment="Center" />

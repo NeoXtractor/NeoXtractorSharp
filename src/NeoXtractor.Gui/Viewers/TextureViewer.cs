@@ -170,7 +170,7 @@ public sealed class TextureViewer : ViewerBase
         using var target = new WriteableBitmap(size, new Vector(96, 96),
             PixelFormat.Bgra8888, AlphaFormat.Unpremul);
         using ILockedFramebuffer framebuffer = target.Lock();
-        bitmap.CopyPixels(framebuffer, AlphaFormat.Unpremul);
+        bitmap.CopyPixels(framebuffer);
 
         var bytesPerRow = width * 4;
         if (framebuffer.RowBytes < bytesPerRow)

@@ -1043,7 +1043,7 @@ public sealed class CocosViewer : ViewerBase
                 PixelFormat.Bgra8888,
                 AlphaFormat.Unpremul);
             using ILockedFramebuffer framebuffer = writeable.Lock();
-            bitmap.CopyPixels(framebuffer, AlphaFormat.Unpremul);
+            bitmap.CopyPixels(framebuffer);
 
             var rgba = new byte[width * height * 4];
             var row = new byte[framebuffer.RowBytes];

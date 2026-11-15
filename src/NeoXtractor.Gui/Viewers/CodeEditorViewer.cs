@@ -100,6 +100,11 @@ public sealed class CodeEditorViewer : ViewerBase
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string>
     {
         "txt", "h", "json", "py", "xml", "gim", "mtg", "ags", "unknown1",
+        // Subtitles and other plain-text formats: without an entry here they
+        // fall through to the Hex viewer whenever the Text flag is missing.
+        "srt", "ass", "ssa", "vtt", "lrc", "csv",
+        "md", "log", "ini", "cfg", "yaml", "yml", "toml",
+        "html", "htm", "css", "js", "ts",
     };
 
     public override bool AllowUnsupportedExtensions => true;

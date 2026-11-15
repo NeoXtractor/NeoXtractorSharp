@@ -627,7 +627,7 @@ public sealed class MeshRenderControl : Control
         }
     }
 
-    protected override void OnLostFocus(Avalonia.Interactivity.RoutedEventArgs e)
+    protected override void OnLostFocus(Avalonia.Input.FocusChangedEventArgs e)
     {
         base.OnLostFocus(e);
         _heldKeys.Clear();

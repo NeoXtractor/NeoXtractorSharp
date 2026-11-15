@@ -15,16 +15,17 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="11.3.*" />
-    <PackageReference Include="Avalonia.Desktop" Version="11.3.*" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.*" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.*" />
-    <PackageReference Include="Avalonia.Diagnostics" Version="11.3.*" Condition="'$(Configuration)' == 'Debug'" />
+    <PackageReference Include="Avalonia" Version="12.1.*" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.1.*" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.*" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.*" />
     <PackageReference Include="LibVLCSharp.Avalonia" Version="3.10.2" />
     <!-- Hardware path for the mesh viewer: Avalonia hands us a GL context and we
          rasterise the model on the GPU instead of in managed code. -->
-    <PackageReference Include="Silk.NET.OpenGL" Version="2.22.0" />
-    <PackageReference Include="OneWare.AvaloniaEdit" Version="11.3.20" />
+    <PackageReference Include="Silk.NET.OpenGL" Version="2.23.0" />
+    <!-- AvaloniaEdit 12.x line; OneWare's fork stops at 11.3 and uses types
+         Avalonia 12 removed (IScrollable). -->
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
     <!-- The RID identifies the target, not necessarily the build host. When no
          RID is supplied, select the host OS for normal local development.
          LibVLC has no NuGet runtime for Linux: the viewer falls back to the

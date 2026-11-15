@@ -115,7 +115,7 @@ public sealed class Id5PathMappingWindow : Window
         _indexPathBox.Text = (_isWwise
             ? IndexBuilder.BundledIndexPath()
             : PathRestorer.BundledPathIndexPath()) ?? string.Empty;
-        _indexPathBox.Watermark = _isWwise
+        _indexPathBox.PlaceholderText = _isWwise
             ? "Bundled hash index (id5mapping/wwise/wwise_event_hash_index.bin)"
             : "Bundled path index (id5mapping/paths/path_index.bin)";
         var indexLabel = new TextBlock
@@ -135,11 +135,11 @@ public sealed class Id5PathMappingWindow : Window
         Grid.SetColumnSpan(_indexRow, 2);
         form.Children.Add(_indexRow);
 
-        _thyBaseBox.Watermark = "base name table, optional (e.g. <root>/thd/wwise.thy)";
+        _thyBaseBox.PlaceholderText = "base name table, optional (e.g. <root>/thd/wwise.thy)";
         AddFormRow(form, 1, "Name table (base)",
             BuildBrowseRow(_thyBaseBox, "Open .thy", ThyFilter));
 
-        _thyHotBox.Watermark =
+        _thyHotBox.PlaceholderText =
             "hot-update name table, optional (e.g. <root>/Documents/thd/wwise.thy)";
         AddFormRow(form, 2, "Name table (hot update)",
             BuildBrowseRow(_thyHotBox, "Open .thy", ThyFilter));
