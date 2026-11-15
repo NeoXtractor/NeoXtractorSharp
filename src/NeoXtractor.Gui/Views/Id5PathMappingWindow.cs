@@ -278,11 +278,44 @@ public sealed class Id5PathMappingWindow : Window
         }
 
         var thyPaths = SelectedThyPaths();
+        if (thyPaths.Count == 0)
+        {
+            thyPaths = PathRestorer.ThyCandidates(_idxPath ?? string.Empty);
+        }
+        if (thyPaths.Count == 0)
+        {
+            await ShowErrorAsync(
+                "No .thy name table was selected and none was found next to the package.");
+            return false;
+        }
+        foreach (var thyPath in thyPaths)
+        {
+            if (!File.Exists(thyPath))
+            {
+                await ShowErrorAsync($"Name table not found: {thyPath}");
+                return false;
+            }
+            var thh = Path.ChangeExtension(thyPath, ".thh");
+            if (!File.Exists(thh))
+            {
+                await ShowErrorAsync(
+                    $"Missing {Path.GetFileName(thh)} next to {Path.GetFileName(thyPath)}; "
+                    + "the .thy name table needs its .thh companion in the same folder.");
+                return false;
+            }
+        }
+
+        var pathIndex = _indexPathBox.Text?.Trim();
+        if (!string.IsNullOrEmpty(pathIndex) && !File.Exists(pathIndex))
+        {
+            await ShowErrorAsync($"Path index not found: {pathIndex}");
+            return false;
+        }
+
         try
         {
-            var pathIndex = _indexPathBox.Text?.Trim();
             _restored = _archive.ApplyPathMapping(
-                thyPaths.Count > 0 ? thyPaths : null,
+                thyPaths,
                 string.IsNullOrEmpty(pathIndex) ? null : pathIndex);
         }
         catch (Exception exception)
@@ -291,8 +324,17 @@ public sealed class Id5PathMappingWindow : Window
             return false;
         }
 
-        _status.Text =
-            $"Restored {_restored}/{_archive.FileCount} entry paths from {thyPaths.Count} name table(s).";
+        // Re-running with the same tables renames nothing, because the rows
+        // already carry those paths. Report that separately from a real miss.
+        var alreadyNamed = _archive.Indices.Count(
+            record => !string.IsNullOrEmpty(record.Filename)
+                      && record.Filename != record.RawHashHex);
+        _status.Text = _restored > 0
+            ? $"Restored {_restored}/{_archive.FileCount} entry paths from {thyPaths.Count} name table(s)."
+            : alreadyNamed > 0
+                ? $"No changes: {alreadyNamed} of {_archive.FileCount} entries already use paths from these tables."
+                : $"Restored 0/{_archive.FileCount} paths from {thyPaths.Count} name table(s); "
+                  + "the tables did not match any entry in this package.";
         return true;
     }
 

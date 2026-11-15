@@ -1109,9 +1109,12 @@ public partial class MainWindow : Window
                 }
                 BnkMedia.ApplyBankLabels(idx, _wwiseIndex);
             });
-            RebuildRows();
-            FilterAppliedRows();
         }
+
+        // Path restoration for non-Wwise packages rewrites the index names in
+        // place, so the list must be rebuilt even when no Wwise index exists.
+        RebuildRows();
+        FilterAppliedRows();
     }
 
     private async Task<bool> ShowMessageAsync(string title, string text, bool okOnly)
