@@ -1010,6 +1010,14 @@ public partial class MainWindow : Window
 
     private void UnloadNpk()
     {
+        // Viewer windows keep their own NpkEntry payloads and LibVLC resources,
+        // so they have to go before the archive can be collected.
+        foreach (var window in _viewerWindows.Values.ToList())
+        {
+            window.Close();
+        }
+        _viewerWindows.Clear();
+
         Preview.Clear();
         Preview.Archive = null;
         _visibleRows.Clear();
@@ -1029,6 +1037,11 @@ public partial class MainWindow : Window
         }
         SetListLocked(false);
         _loading = false;
+
+        // Decoded payloads sit on the large object heap, which only a gen2
+        // collection reclaims; without this the working set stays high until
+        // the next natural collection.
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -1154,15 +1167,17 @@ public partial class MainWindow : Window
         var window = new Window
         {
             Title = title,
-            Width = 420,
-            Height = 160,
+            // Let the dialog shrink to its content; the old fixed 420x160 left a
+            // mostly empty box for one-line messages.
+            SizeToContent = SizeToContent.WidthAndHeight,
+            MinWidth = 320,
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = ThemeBrushes.Background,
         };
 
-        var ok = new Button { Content = "Ok", MinWidth = 80, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 80, IsCancel = true };
+        var ok = new Button { Content = "Ok", MinWidth = 72, IsDefault = true };
+        var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true };
         ok.Click += (_, _) => window.Close(true);
         cancel.Click += (_, _) => window.Close(false);
 
@@ -1181,10 +1196,15 @@ public partial class MainWindow : Window
         window.Content = new StackPanel
         {
             Margin = new Thickness(16),
-            Spacing = 16,
+            Spacing = 12,
             Children =
             {
-                new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                new TextBlock
+                {
+                    Text = text,
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                    MaxWidth = 460,
+                },
                 buttons,
             },
         };
@@ -1197,15 +1217,15 @@ public partial class MainWindow : Window
         var window = new Window
         {
             Title = title,
-            Width = 420,
-            Height = 170,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            MinWidth = 320,
             CanResize = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = ThemeBrushes.Background,
         };
-        var input = new TextBox { Text = initial };
-        var ok = new Button { Content = "Ok", MinWidth = 80, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 80, IsCancel = true };
+        var input = new TextBox { Text = initial, MinWidth = 280 };
+        var ok = new Button { Content = "Ok", MinWidth = 72, IsDefault = true };
+        var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true };
         ok.Click += (_, _) => window.Close(input.Text);
         cancel.Click += (_, _) => window.Close(null);
         window.Content = new StackPanel

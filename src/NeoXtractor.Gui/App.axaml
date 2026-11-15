@@ -148,6 +148,11 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="4" />
     </Style>
+    <!-- Keep scroll bars at full width: the auto-hiding overlay made entry
+         widths jump as the cursor entered and left the list. -->
+    <Style Selector="ScrollBar">
+      <Setter Property="AllowAutoHide" Value="False" />
+    </Style>
     <Style Selector="ListBoxItem">
       <Setter Property="Padding" Value="4" />
       <Setter Property="MinHeight" Value="22" />
