@@ -139,25 +139,52 @@ public sealed class NbsViewer : ViewerBase
 
     public override void SetFile(NpkEntry entry)
     {
-        var video = Nbs.Parse(entry.Data);
+        Rewind();
+        ApplyPrepared(Prepare(entry));
+    }
+
+    public override async Task SetFileAsync(NpkEntry entry)
+    {
+        Rewind();
+        ApplyPrepared(await Task.Run(() => Prepare(entry)));
+    }
+
+    private void Rewind()
+    {
         Stop();
         ReleasePlayer();
         DeletePreview();
-        _video = video;
-        _ivfBytes = Nbs.ToIvf(video);
+    }
+
+    private sealed record PreparedVideo(NbsVideoData Video, byte[] Ivf, string PreviewPath);
+
+    private static PreparedVideo Prepare(NpkEntry entry)
+    {
+        var video = Nbs.Parse(entry.Data);
+        var ivf = Nbs.ToIvf(video);
 
         // libVLC cannot demux raw IVF, so playback uses a temporary Matroska
         // file that also carries the MP3 track.
-        _previewPath = Path.Combine(Path.GetTempPath(), $"neox_nbs_{Guid.NewGuid():N}.mkv");
+        var path = Path.Combine(Path.GetTempPath(), $"neox_nbs_{Guid.NewGuid():N}.mkv");
         try
         {
-            File.WriteAllBytes(_previewPath, Nbs.ToMkv(video));
+            File.WriteAllBytes(path, Nbs.ToMkv(video));
         }
         catch (Exception exception)
         {
-            _previewPath = null;
+            try { File.Delete(path); } catch { /* Best-effort cleanup after a failed write. */ }
             throw new NotSupportedException($"Cannot prepare this .nbs file: {exception.Message}");
         }
+
+        return new PreparedVideo(video, ivf, path);
+    }
+
+    private void ApplyPrepared(PreparedVideo prepared)
+    {
+        var video = prepared.Video;
+        _video = video;
+        _ivfBytes = prepared.Ivf;
+        _previewPath = prepared.PreviewPath;
 
         if (!EnsurePlayer())
         {

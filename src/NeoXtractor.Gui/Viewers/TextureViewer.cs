@@ -102,32 +102,66 @@ public sealed class TextureViewer : ViewerBase
 
     public override void SetFile(NpkEntry entry)
     {
+        var extension = ValidateExtension(entry);
+        _message.Text = "Loading image...";
+        _message.IsVisible = true;
+        try
+        {
+            _texture = ConvertEntry(entry.Data, extension);
+        }
+        catch (Exception exception)
+        {
+            ShowLoadError(exception);
+            return;
+        }
+
+        ShowLoaded();
+        ApplyModifiers();
+    }
+
+    public override async Task SetFileAsync(NpkEntry entry)
+    {
+        var extension = ValidateExtension(entry);
+        _message.Text = "Loading image...";
+        _message.IsVisible = true;
+        try
+        {
+            _texture = await Task.Run(() => ConvertEntry(entry.Data, extension));
+        }
+        catch (Exception exception)
+        {
+            ShowLoadError(exception);
+            return;
+        }
+
+        ShowLoaded();
+        await ApplyModifiersAsync();
+    }
+
+    private string ValidateExtension(NpkEntry entry)
+    {
         var extension = entry.Extension.ToLowerInvariant();
         if (!AcceptedExtensions.Contains(extension))
         {
             throw new NotSupportedException($"Unsupported image format: {entry.Extension}");
         }
+        return extension;
+    }
 
-        try
-        {
-            _message.Text = "Loading image...";
-            _message.IsVisible = true;
-            _texture = ConvertEntry(entry.Data, extension);
-        }
-        catch (Exception exception)
-        {
-            _message.Text = $"Failed to load image: {exception.Message}";
-            _message.IsVisible = true;
-            _image.IsVisible = false;
-            return;
-        }
+    private void ShowLoadError(Exception exception)
+    {
+        _message.Text = $"Failed to load image: {exception.Message}";
+        _message.IsVisible = true;
+        _image.IsVisible = false;
+    }
 
+    private void ShowLoaded()
+    {
         _message.IsVisible = false;
         _image.IsVisible = true;
         _size.IsVisible = true;
         _renderedSize.IsVisible = false;
-        _size.Text = $"Size: {_texture.Width} x {_texture.Height}";
-        ApplyModifiers();
+        _size.Text = $"Size: {_texture!.Width} x {_texture.Height}";
     }
 
     public override void UnloadFile()
@@ -195,25 +229,51 @@ public sealed class TextureViewer : ViewerBase
         {
             return;
         }
+        ShowBitmap(RenderModifiers(CaptureModifiers()));
+    }
 
+    private async Task ApplyModifiersAsync()
+    {
+        if (_texture is null)
+        {
+            return;
+        }
+        var modifiers = CaptureModifiers();
+        ShowBitmap(await Task.Run(() => RenderModifiers(modifiers)));
+    }
+
+    private (bool ShowAlpha, double R, double G, double B) CaptureModifiers() =>
+        (_channelA.IsChecked == true,
+         _channelR.IsChecked == true ? 1.0 : 0.0,
+         _channelG.IsChecked == true ? 1.0 : 0.0,
+         _channelB.IsChecked == true ? 1.0 : 0.0);
+
+    /// <summary>
+    /// Channel filtering and PNG encoding for the current texture. The check
+    /// states arrive as plain values so this stays safe to run on a worker.
+    /// </summary>
+    private byte[] RenderModifiers((bool ShowAlpha, double R, double G, double B) modifiers)
+    {
+        var texture = _texture!;
         // Same semantics as core image modifiers: unchecking a colour channel
         // zeroes it, while unchecking alpha forces full opacity (the alpha
         // channel is ignored rather than made transparent).
-        var showAlpha = _channelA.IsChecked == true;
-        var r = _channelR.IsChecked == true ? 1.0 : 0.0;
-        var g = _channelG.IsChecked == true ? 1.0 : 0.0;
-        var b = _channelB.IsChecked == true ? 1.0 : 0.0;
-        var rgba = new byte[_texture.Rgba.Length];
-        Array.Copy(_texture.Rgba, rgba, rgba.Length);
+        var rgba = new byte[texture.Rgba.Length];
+        Array.Copy(texture.Rgba, rgba, rgba.Length);
         for (var i = 0; i + 3 < rgba.Length; i += 4)
         {
-            rgba[i] = (byte)(rgba[i] * r);
-            rgba[i + 1] = (byte)(rgba[i + 1] * g);
-            rgba[i + 2] = (byte)(rgba[i + 2] * b);
-            rgba[i + 3] = showAlpha ? rgba[i + 3] : (byte)255;
+            rgba[i] = (byte)(rgba[i] * modifiers.R);
+            rgba[i + 1] = (byte)(rgba[i + 1] * modifiers.G);
+            rgba[i + 2] = (byte)(rgba[i + 2] * modifiers.B);
+            rgba[i + 3] = modifiers.ShowAlpha ? rgba[i + 3] : (byte)255;
         }
 
-        using var stream = new MemoryStream(new ImageData(_texture.Width, _texture.Height, rgba).ToPngBytes());
+        return new ImageData(texture.Width, texture.Height, rgba).ToPngBytes();
+    }
+
+    private void ShowBitmap(byte[] png)
+    {
+        using var stream = new MemoryStream(png);
         _bitmap?.Dispose();
         _bitmap = new Bitmap(stream);
         _image.Source = _bitmap;

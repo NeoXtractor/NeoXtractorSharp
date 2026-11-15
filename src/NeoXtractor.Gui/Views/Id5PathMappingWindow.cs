@@ -314,9 +314,10 @@ public sealed class Id5PathMappingWindow : Window
 
         try
         {
-            _restored = _archive.ApplyPathMapping(
-                thyPaths,
-                string.IsNullOrEmpty(pathIndex) ? null : pathIndex);
+            var archive = _archive;
+            var selectedThy = thyPaths;
+            var selectedIndex = string.IsNullOrEmpty(pathIndex) ? null : pathIndex;
+            _restored = await Task.Run(() => archive.ApplyPathMapping(selectedThy, selectedIndex));
         }
         catch (Exception exception)
         {
@@ -341,36 +342,37 @@ public sealed class Id5PathMappingWindow : Window
     private async Task<bool> BuildWwiseMappingAsync()
     {
         var index = _existingIndex ?? new WwiseEventIndex();
-        int mounted;
+        var mappingPath = _indexPathBox.Text?.Trim() ?? string.Empty;
+        var thyPaths = SelectedThyPaths();
+        var archive = _archive;
+        var idxPath = _idxPath;
+
+        (int Mounted, bool BundledMissing) result;
         try
         {
-            var path = _indexPathBox.Text?.Trim() ?? string.Empty;
-            if (path.Length > 0)
+            result = await Task.Run(() =>
             {
-                index.LoadHashIndex(path);
-            }
-            else if (index.LoadBundledIndex() == 0)
-            {
-                await ShowErrorAsync(
-                    "Bundled event hash index not found. Select an index file or use Rebuild index.");
-                return false;
-            }
+                if (mappingPath.Length > 0)
+                {
+                    index.LoadHashIndex(mappingPath);
+                }
+                else if (index.LoadBundledIndex() == 0)
+                {
+                    return (0, true);
+                }
 
-            var thyPaths = SelectedThyPaths();
-            if (thyPaths.Count > 0)
-            {
-                index.LoadThyFiles(thyPaths);
-            }
-            else
-            {
-                index.AutodetectThy(_idxPath);
-            }
+                if (thyPaths.Count > 0)
+                {
+                    index.LoadThyFiles(thyPaths);
+                }
+                else
+                {
+                    index.AutodetectThy(idxPath);
+                }
 
-            mounted = 0;
-            if (_archive is not null)
-            {
-                mounted = BnkMedia.MountArchiveBanks(_archive, index);
-            }
+                var mounted = archive is not null ? BnkMedia.MountArchiveBanks(archive, index) : 0;
+                return (mounted, false);
+            });
         }
         catch (Exception exception)
         {
@@ -378,6 +380,14 @@ public sealed class Id5PathMappingWindow : Window
             return false;
         }
 
+        if (result.BundledMissing)
+        {
+            await ShowErrorAsync(
+                "Bundled event hash index not found. Select an index file or use Rebuild index.");
+            return false;
+        }
+
+        var mounted = result.Mounted;
         _index = index;
         _status.Text =
             $"Event name hashes {index.NameByHash.Count}; events mounted from this package {mounted}, "
@@ -431,9 +441,13 @@ public sealed class Id5PathMappingWindow : Window
 
         try
         {
-            var index = IndexBuilder.BuildHashIndex(eventsPath);
-            index = IndexBuilder.MergeIndex(index, outPath);
-            IndexBuilder.SaveIndex(index, outPath);
+            var index = await Task.Run(() =>
+            {
+                var built = IndexBuilder.BuildHashIndex(eventsPath);
+                built = IndexBuilder.MergeIndex(built, outPath);
+                IndexBuilder.SaveIndex(built, outPath);
+                return built;
+            });
 
             _indexPathBox.Text = outPath;
             _status.Text = $"Hash index written to {outPath}: {index.Events.Count} events.";

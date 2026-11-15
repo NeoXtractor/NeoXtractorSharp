@@ -21,6 +21,17 @@ public abstract class ViewerBase : UserControl
         throw new NotSupportedException("This viewer cannot display the file.");
     }
 
+    /// <summary>
+    /// Loads <paramref name="entry"/> without blocking the caller's thread.
+    /// Viewers that parse or decode heavy payloads override this and keep the
+    /// control updates on the UI thread; the default keeps the synchronous path.
+    /// </summary>
+    public virtual Task SetFileAsync(NpkEntry entry)
+    {
+        SetFile(entry);
+        return Task.CompletedTask;
+    }
+
     public virtual void UnloadFile()
     {
     }

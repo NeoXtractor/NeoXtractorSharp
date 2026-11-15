@@ -455,6 +455,38 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Payload reload for interactive paths; the read runs off the UI thread and
+    /// the row is updated after it completes.
+    /// </summary>
+    private async Task<NpkEntry?> EnsureRowDataAsync(EntryRow? row)
+    {
+        if (row?.Entry is null || _file is null)
+        {
+            return row?.Entry;
+        }
+        if (!row.Entry.DataReleased)
+        {
+            return row.Entry;
+        }
+        try
+        {
+            var name = row.Entry.Filename;
+            var loaded = await Task.Run(() => _file.LoadEntry(row.Row));
+            if (!string.IsNullOrEmpty(name))
+            {
+                loaded.Filename = name;
+            }
+            row.Entry = loaded;
+            return loaded;
+        }
+        catch (Exception exception)
+        {
+            Log.Error($"Failed to reload entry {row.Row}: {exception.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Rebuild the row list after the archive changed shape (Wwise bank
     /// expansion adds/removes rows) and re-apply every display name.
     /// </summary>
@@ -519,7 +551,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    private async void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_listLocked || _loading)
         {
@@ -529,8 +561,8 @@ public partial class MainWindow : Window
         {
             return;
         }
-        var entry = EnsureRowData(row);
-        if (entry is null)
+        var entry = await EnsureRowDataAsync(row);
+        if (entry is null || !ReferenceEquals(NpkFileListBox.SelectedItem, row))
         {
             return;
         }
@@ -541,18 +573,18 @@ public partial class MainWindow : Window
         }
         row.State = NpkEntryState.PrimaryLoad;
         _currentRow = row;
-        Preview.SetFile(entry);
+        await Preview.SetFileAsync(entry);
     }
 
-    private void OnListDoubleTapped(object? sender, TappedEventArgs e)
+    private async void OnListDoubleTapped(object? sender, TappedEventArgs e)
     {
         if (_listLocked || _loading || NpkFileListBox.SelectedItem is not EntryRow row ||
             row.Entry is null)
         {
             return;
         }
-        var entry = EnsureRowData(row);
-        if (entry is null)
+        var entry = await EnsureRowDataAsync(row);
+        if (entry is null || !ReferenceEquals(NpkFileListBox.SelectedItem, row))
         {
             return;
         }
@@ -651,11 +683,11 @@ public partial class MainWindow : Window
         menu.Open(NpkFileListBox);
     }
 
-    private void OpenCurrentEntryInViewer(Type viewerType)
+    private async void OpenCurrentEntryInViewer(Type viewerType)
     {
         if (NpkFileListBox.SelectedItem is EntryRow { Entry: not null } row)
         {
-            var entry = EnsureRowData(row);
+            var entry = await EnsureRowDataAsync(row);
             if (entry is not null)
             {
                 OpenEntryWith(entry, viewerType);
@@ -663,7 +695,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OpenEntryWith(NpkEntry entry, Type viewerType, bool activate = true)
+    private async void OpenEntryWith(NpkEntry entry, Type viewerType, bool activate = true)
     {
         if (!_viewerWindows.TryGetValue(viewerType, out var window))
         {
@@ -685,12 +717,12 @@ public partial class MainWindow : Window
             };
             _viewerWindows[viewerType] = created;
         }
-        window.Open(entry, _file);
         window.Show();
         if (activate)
         {
             window.Activate();
         }
+        await window.OpenAsync(entry, _file);
     }
 
     private string ViewerTitle(Type viewerType) =>

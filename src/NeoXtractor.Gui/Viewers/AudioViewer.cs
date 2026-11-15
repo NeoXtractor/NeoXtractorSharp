@@ -59,6 +59,22 @@ public sealed class AudioViewer : ViewerBase
     public override void SetFile(NpkEntry entry)
     {
         UnloadFile();
+        ApplyPrepared(Prepare(entry));
+    }
+
+    public override async Task SetFileAsync(NpkEntry entry)
+    {
+        UnloadFile();
+        var prepared = await Task.Run(() => Prepare(entry));
+        ApplyPrepared(prepared);
+    }
+
+    private sealed record PreparedAudio(
+        string Codec, int Channels, int SampleRate, long DurationSamples,
+        string Target, int ConvertedLength, string Path, string ExportName);
+
+    private static PreparedAudio Prepare(NpkEntry entry)
+    {
         var info = Wem.Probe(entry.Data);
         if (info.IsBank) throw new NotSupportedException("This file is a bank, not a single WEM stream.");
         var target = info.Codec switch { "vorbis" => "ogg", "opus" => "opus", _ => "wav" };
@@ -67,24 +83,34 @@ public sealed class AudioViewer : ViewerBase
         catch (Exception exception) { throw new NotSupportedException($"Cannot decode this .wem: {exception.Message}", exception); }
 
         var stem = Path.GetFileNameWithoutExtension(entry.Basename);
-        _exportName = $"{stem}.{target}";
-        _info.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "Codec: {0} | {1} ch | {2} Hz | {3:F2} s", info.Codec.ToUpperInvariant(),
-            info.Channels, info.SampleRate,
-            info.SampleRate != 0 ? info.DurationSamples / (double)info.SampleRate : 0.0);
         var path = Path.Combine(Path.GetTempPath(), $"neox_{Guid.NewGuid():N}.{target}");
-        try { File.WriteAllBytes(path, converted); _temporaryAudio = path; }
+        try { File.WriteAllBytes(path, converted); }
         catch (Exception exception)
         {
             try { File.Delete(path); } catch { /* Best-effort cleanup after a failed write. */ }
-            _status.Text = $"Failed to prepare audio: {exception.Message}";
-            return;
+            throw new NotSupportedException($"Failed to prepare audio: {exception.Message}", exception);
         }
-        var sampleRate = target == "opus" ? 48000 : info.SampleRate;
-        _duration = info.DurationSamples > 0 && sampleRate > 0 ? info.DurationSamples / (double)sampleRate : 0;
+
+        return new PreparedAudio(info.Codec, info.Channels, info.SampleRate, info.DurationSamples,
+            target, converted.Length, path, $"{stem}.{target}");
+    }
+
+    private void ApplyPrepared(PreparedAudio prepared)
+    {
+        _temporaryAudio = prepared.Path;
+        _exportName = prepared.ExportName;
+        _info.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "Codec: {0} | {1} ch | {2} Hz | {3:F2} s", prepared.Codec.ToUpperInvariant(),
+            prepared.Channels, prepared.SampleRate,
+            prepared.SampleRate != 0 ? prepared.DurationSamples / (double)prepared.SampleRate : 0.0);
+
+        var sampleRate = prepared.Target == "opus" ? 48000 : prepared.SampleRate;
+        _duration = prepared.DurationSamples > 0 && sampleRate > 0
+            ? prepared.DurationSamples / (double)sampleRate
+            : 0;
         _slider.Maximum = Math.Max(0.001, _duration);
         _time.Text = $"{FormatTime(0)} / {FormatTime(_duration)}";
-        _status.Text = $"Prepared {target.ToUpperInvariant()} ({converted.Length:N0} bytes).";
+        _status.Text = $"Prepared {prepared.Target.ToUpperInvariant()} ({prepared.ConvertedLength:N0} bytes).";
         _play.IsEnabled = true;
         _stop.IsEnabled = true;
         _slider.IsEnabled = true;

@@ -27,6 +27,7 @@ public sealed class PreviewPanel : UserControl
     private ViewerBase? _currentViewer;
     private IArchiveReader? _archive;
     private bool _updatingSelector;
+    private int _loadGeneration;
 
     public PreviewPanel()
     {
@@ -115,25 +116,49 @@ public sealed class PreviewPanel : UserControl
 
     public void SetFile(NpkEntry entry)
     {
+        if (!BeginEntry(entry, out var index))
+        {
+            return;
+        }
+        SelectViewer(_viewers[index]);
+    }
+
+    public Task SetFileAsync(NpkEntry entry) =>
+        BeginEntry(entry, out var index) ? ShowViewerAsync(_viewers[index]) : Task.CompletedTask;
+
+    public void SelectViewer(ViewerBase viewer) => _ = ShowViewerAsync(viewer);
+
+    public void ReloadCurrentViewer()
+    {
+        if (_currentViewer is not null && _currentEntry is not null)
+        {
+            TryUnload(_currentViewer);
+            _ = ShowViewerAsync(_currentViewer);
+        }
+    }
+
+    private bool BeginEntry(NpkEntry entry, out int index)
+    {
         Clear();
         _currentEntry = entry;
         _status.Text = $"Signature: 0x{entry.FileSignature:x} | Size: {NpkUtil.FormatBytes(entry.FileOriginalLength)}";
         SetControlBarVisible(true);
 
         var isText = entry.DataFlags.HasFlag(NpkEntryDataFlags.Text);
-        var index = ViewerRegistry.FindBestViewerIndex(_viewers, entry.Extension, isText);
-        if (index < 0)
+        index = ViewerRegistry.FindBestViewerIndex(_viewers, entry.Extension, isText);
+        if (index >= 0)
         {
-            _message.Text = "No previewer available for this file type";
-            _message.IsVisible = true;
-            return;
+            return true;
         }
 
-        SelectViewer(_viewers[index]);
+        _message.Text = "No previewer available for this file type";
+        _message.IsVisible = true;
+        return false;
     }
 
-    public void SelectViewer(ViewerBase viewer)
+    private async Task ShowViewerAsync(ViewerBase viewer)
     {
+        var generation = ++_loadGeneration;
         _message.IsVisible = false;
         foreach (var candidate in _viewers)
         {
@@ -164,31 +189,17 @@ public sealed class PreviewPanel : UserControl
 
         try
         {
-            viewer.SetFile(_currentEntry);
+            await viewer.SetFileAsync(_currentEntry);
         }
         catch (Exception exception)
         {
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
             viewer.IsVisible = false;
             _message.Text = exception.Message;
             _message.IsVisible = true;
-        }
-    }
-
-    public void ReloadCurrentViewer()
-    {
-        if (_currentViewer is not null && _currentEntry is not null)
-        {
-            TryUnload(_currentViewer);
-            try
-            {
-                _currentViewer.SetFile(_currentEntry);
-            }
-            catch (Exception exception)
-            {
-                _currentViewer.IsVisible = false;
-                _message.Text = exception.Message;
-                _message.IsVisible = true;
-            }
         }
     }
 

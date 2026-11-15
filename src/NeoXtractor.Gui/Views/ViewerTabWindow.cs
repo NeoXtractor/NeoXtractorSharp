@@ -45,11 +45,56 @@ public sealed class ViewerTabWindow : Window
     /// </summary>
     public ViewerBase Open(NpkEntry entry, IArchiveReader? archive)
     {
+        var (viewer, tab, created) = CreateTab(entry, archive);
+        if (!created)
+        {
+            return viewer;
+        }
+
+        try
+        {
+            viewer.SetFile(entry);
+        }
+        catch (Exception exception)
+        {
+            ShowLoadError(tab, entry, exception);
+        }
+
+        return viewer;
+    }
+
+    /// <summary>
+    /// Same as <see cref="Open"/>, but the viewer loads on a background thread
+    /// so the window can be shown before the payload finishes parsing.
+    /// </summary>
+    public async Task<ViewerBase> OpenAsync(NpkEntry entry, IArchiveReader? archive)
+    {
+        var (viewer, tab, created) = CreateTab(entry, archive);
+        if (!created)
+        {
+            return viewer;
+        }
+
+        try
+        {
+            await viewer.SetFileAsync(entry);
+        }
+        catch (Exception exception)
+        {
+            ShowLoadError(tab, entry, exception);
+        }
+
+        return viewer;
+    }
+
+    private (ViewerBase Viewer, TabItem Tab, bool Created) CreateTab(
+        NpkEntry entry, IArchiveReader? archive)
+    {
         var key = entry.Filename;
         if (_tabsByKey.TryGetValue(key, out var existing))
         {
             _tabs.SelectedItem = existing;
-            return (ViewerBase)existing.Content!;
+            return ((ViewerBase)existing.Content!, existing, false);
         }
 
         var viewer = _factory();
@@ -58,26 +103,22 @@ public sealed class ViewerTabWindow : Window
         var tab = new TabItem { Content = viewer, Tag = key };
         tab.Header = BuildHeader(entry.Filename, () => CloseTab(tab));
 
-        try
-        {
-            viewer.SetFile(entry);
-        }
-        catch (Exception exception)
-        {
-            Log.Error($"Viewer failed to display {entry.Filename}: {exception.Message}");
-            tab.Content = new TextBlock
-            {
-                Text = exception.Message,
-                Margin = new Thickness(12),
-                Foreground = ThemeBrushes.Error,
-                TextWrapping = TextWrapping.Wrap,
-            };
-        }
-
         _tabsByKey[key] = tab;
         _tabs.Items.Add(tab);
         _tabs.SelectedItem = tab;
-        return viewer;
+        return (viewer, tab, true);
+    }
+
+    private static void ShowLoadError(TabItem tab, NpkEntry entry, Exception exception)
+    {
+        Log.Error($"Viewer failed to display {entry.Filename}: {exception.Message}");
+        tab.Content = new TextBlock
+        {
+            Text = exception.Message,
+            Margin = new Thickness(12),
+            Foreground = ThemeBrushes.Error,
+            TextWrapping = TextWrapping.Wrap,
+        };
     }
 
     private Control BuildHeader(string filename, Action close)
