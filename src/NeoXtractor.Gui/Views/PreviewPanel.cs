@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using NeoXtractor.Core.Archives;
@@ -35,6 +36,14 @@ public sealed class PreviewPanel : UserControl
         foreach (var viewer in _viewers)
         {
             viewer.IsVisible = false;
+            viewer.Transitions =
+            [
+                new DoubleTransition
+                {
+                    Property = OpacityProperty,
+                    Duration = TimeSpan.FromMilliseconds(160),
+                },
+            ];
             _viewerHost.Children.Add(viewer);
             _selector.Items.Add(viewer.ViewerName);
         }
@@ -168,6 +177,7 @@ public sealed class PreviewPanel : UserControl
 
         _currentViewer = viewer;
         viewer.IsVisible = true;
+        viewer.Opacity = 0;
         var index = _viewers.IndexOf(viewer);
         if (index >= 0 && _selector.SelectedIndex != index)
         {
@@ -184,12 +194,17 @@ public sealed class PreviewPanel : UserControl
 
         if (_currentEntry is null)
         {
+            viewer.Opacity = 1;
             return;
         }
 
         try
         {
             await viewer.SetFileAsync(_currentEntry);
+            if (generation == _loadGeneration)
+            {
+                viewer.Opacity = 1;
+            }
         }
         catch (Exception exception)
         {

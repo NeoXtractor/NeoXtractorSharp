@@ -37,7 +37,11 @@ internal sealed class CocosSceneControl : Control
     private Point _pan;
     private bool _needsFit;
     private bool _panning;
+    private bool _leftPending;
     private Point _panStart;
+
+    /// <summary>Left-button travel (px) that turns a click into a canvas pan.</summary>
+    private const double LeftDragThreshold = 3.0;
 
     public CocosSceneControl()
     {
@@ -202,25 +206,35 @@ internal sealed class CocosSceneControl : Control
             return;
         }
 
-        string? hit = HitTest(e.GetPosition(this));
-        if (hit is not null)
-        {
-            _selectedPath = hit;
-            InvalidateVisual();
-            NodeSelected?.Invoke(hit);
-            e.Handled = true;
-        }
+        // Left button: a click selects, a drag pans. The mode is decided on the
+        // first move past the threshold so a plain click still selects a node.
+        _leftPending = true;
+        _panStart = e.GetPosition(this);
+        e.Pointer.Capture(this);
+        e.Handled = true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        Point position = e.GetPosition(this);
+
+        if (_leftPending && !_panning)
+        {
+            if (Math.Abs(position.X - _panStart.X) + Math.Abs(position.Y - _panStart.Y)
+                <= LeftDragThreshold)
+            {
+                return;
+            }
+            _panning = true;
+            _panStart = position;
+        }
+
         if (!_panning)
         {
             return;
         }
 
-        Point position = e.GetPosition(this);
         _pan = new Point(
             _pan.X + (position.X - _panStart.X),
             _pan.Y + (position.Y - _panStart.Y));
@@ -236,9 +250,27 @@ internal sealed class CocosSceneControl : Control
         if (_panning)
         {
             _panning = false;
+            _leftPending = false;
             e.Pointer.Capture(null);
             e.Handled = true;
+            return;
         }
+
+        if (!_leftPending)
+        {
+            return;
+        }
+
+        _leftPending = false;
+        e.Pointer.Capture(null);
+        string? hit = HitTest(e.GetPosition(this));
+        if (hit is not null)
+        {
+            _selectedPath = hit;
+            InvalidateVisual();
+            NodeSelected?.Invoke(hit);
+        }
+        e.Handled = true;
     }
 
     private void DrawNode(
