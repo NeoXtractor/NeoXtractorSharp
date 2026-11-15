@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -6,6 +7,7 @@ using Avalonia.Platform.Storage;
 using NeoXtractor.Core.Id5Mapping;
 using NeoXtractor.Core.Id5Mapping.Tools;
 using NeoXtractor.Core.Id5Mapping.Wwise;
+using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Settings;
 using NeoXtractor.Gui.Theme;
@@ -277,6 +279,7 @@ public sealed class Id5PathMappingWindow : Window
             return false;
         }
 
+        var started = Stopwatch.StartNew();
         var thyPaths = SelectedThyPaths();
         if (thyPaths.Count == 0)
         {
@@ -336,11 +339,13 @@ public sealed class Id5PathMappingWindow : Window
                 ? $"No changes: {alreadyNamed} of {_archive.FileCount} entries already use paths from these tables."
                 : $"Restored 0/{_archive.FileCount} paths from {thyPaths.Count} name table(s); "
                   + "the tables did not match any entry in this package.";
+        Log.Info($"ID5 path mapping: {_restored}/{_archive.FileCount} entries from {thyPaths.Count} table(s) in {started.Elapsed.TotalMilliseconds:F1} ms");
         return true;
     }
 
     private async Task<bool> BuildWwiseMappingAsync()
     {
+        var started = Stopwatch.StartNew();
         var index = _existingIndex ?? new WwiseEventIndex();
         var mappingPath = _indexPathBox.Text?.Trim() ?? string.Empty;
         var thyPaths = SelectedThyPaths();
@@ -397,6 +402,7 @@ public sealed class Id5PathMappingWindow : Window
             + (string.IsNullOrEmpty(index.ThyPath)
                 ? " Warning: wwise.thy not found, external wem cannot be resolved."
                 : string.Empty);
+        Log.Info($"ID5 event mapping: {index.NameByHash.Count} name hashes, {mounted} mounted, {index.ShortIdEvents.Count} media in {started.Elapsed.TotalMilliseconds:F1} ms");
         return true;
     }
 
@@ -458,6 +464,8 @@ public sealed class Id5PathMappingWindow : Window
             return;
         }
 
+        _existingIndex?.InvalidateHashIndex();
+        _index?.InvalidateHashIndex();
         await BuildWwiseMappingAsync();
     }
 

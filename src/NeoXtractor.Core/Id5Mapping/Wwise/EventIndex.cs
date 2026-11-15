@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NeoXtractor.Core.Hashing;
 using NeoXtractor.Core.Id5Mapping.Tools;
 using NeoXtractor.Core.Infrastructure;
@@ -24,6 +25,7 @@ public sealed class WwiseEventIndex
     private Dictionary<uint, string> _sidMd5 = [];
     private Dictionary<uint, string> _sidLabels = [];
     private Dictionary<string, string> _md5Labels = new(StringComparer.OrdinalIgnoreCase);
+    private string? _hashIndexPath;
 
     public Dictionary<string, object?> Events { get; } = new(StringComparer.Ordinal);
     public Dictionary<uint, string> NameByHash { get; private set; } = [];
@@ -35,10 +37,21 @@ public sealed class WwiseEventIndex
     public int ThyKeyCount => _thyKeys.Count;
 
 
-    /// <summary>Load the distributable event hash index (binary or JSON).</summary>
+    /// <summary>
+    /// Load the distributable event hash index (binary or JSON). Re-loading the
+    /// same file is skipped: the dialog applies the mapping repeatedly and the
+    /// parse is not cheap.
+    /// </summary>
     public int LoadHashIndex(string path)
     {
         path = Path.GetFullPath(path);
+        if (NameByHash.Count > 0 &&
+            string.Equals(_hashIndexPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            return NameByHash.Count;
+        }
+
+        var started = Stopwatch.StartNew();
         var events = IndexBuilder.LoadIndexEvents(path);
 
         NameByHash = new Dictionary<uint, string>(events);
@@ -48,9 +61,13 @@ public sealed class WwiseEventIndex
             Events[name] = null;
         }
 
-        Log.Info($"Wwise event hash index: {NameByHash.Count} names from {path}");
+        _hashIndexPath = path;
+        Log.Info($"Wwise event hash index: {NameByHash.Count} names from {path} in {started.Elapsed.TotalMilliseconds:F1} ms");
         return NameByHash.Count;
     }
+
+    /// <summary>Forces the next <see cref="LoadHashIndex"/> to re-read the file.</summary>
+    public void InvalidateHashIndex() => _hashIndexPath = null;
 
     /// <summary>Load the hash index shipped in id5mapping/wwise/, if available.</summary>
     public int LoadBundledIndex()

@@ -1,4 +1,5 @@
 ﻿using System.Buffers.Binary;
+using System.Diagnostics;
 using NeoXtractor.Core.Id5Mapping.Tools;
 using NeoXtractor.Core.Id5Mapping.Wwise;
 using NeoXtractor.Core.Infrastructure;
@@ -14,6 +15,12 @@ public static class PathRestorer
     private static PathHashIndex? _cache;
     private static bool _cacheInitialized;
     private static readonly Lock CacheGate = new();
+
+    // The dialog passes the bundled path explicitly, so without this every
+    // "apply" reloaded the 24 MB index and rebuilt 800k+ entries.
+    private static string? _customPath;
+    private static PathHashIndex? _customCache;
+    private static string? _cacheSourcePath;
 
     /// <summary>Bundled path index (id5mapping/paths/path_index.bin), or null.</summary>
     public static string? BundledPathIndexPath() => FindBundledIndexPath();
@@ -45,15 +52,40 @@ public static class PathRestorer
     {
         if (!string.IsNullOrEmpty(path))
         {
+            var full = Path.GetFullPath(path);
+            lock (CacheGate)
+            {
+                if (_customCache is not null && string.Equals(_customPath, full, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _customCache;
+                }
+                if (_cache is not null && string.Equals(_cacheSourcePath, full, StringComparison.OrdinalIgnoreCase))
+                {
+                    _customPath = full;
+                    _customCache = _cache;
+                    return _cache;
+                }
+            }
+
+            var started = Stopwatch.StartNew();
+            PathHashIndex loaded;
             try
             {
-                return new PathHashIndex(path);
+                loaded = new PathHashIndex(full);
             }
             catch (Exception exc)
             {
-                Log.Error($"Failed to load path index {path}: {exc.Message}");
+                Log.Error($"Failed to load path index {full}: {exc.Message}");
                 return null;
             }
+
+            lock (CacheGate)
+            {
+                _customPath = full;
+                _customCache = loaded;
+            }
+            Log.Info($"Path index loaded: {loaded.N} keys from {full} in {started.Elapsed.TotalMilliseconds:F1} ms");
+            return loaded;
         }
 
         lock (CacheGate)
@@ -63,6 +95,7 @@ public static class PathRestorer
                 return _cache;
             }
             _cacheInitialized = true;
+            var started = Stopwatch.StartNew();
             var bundledPath = FindBundledIndexPath();
             if (bundledPath is null)
             {
@@ -72,7 +105,8 @@ public static class PathRestorer
             try
             {
                 _cache = new PathHashIndex(bundledPath);
-                Log.Info($"Path index loaded: {_cache.N} keys, {new FileInfo(bundledPath).Length} bytes");
+                _cacheSourcePath = Path.GetFullPath(bundledPath);
+                Log.Info($"Path index loaded: {_cache.N} keys, {new FileInfo(bundledPath).Length} bytes in {started.Elapsed.TotalMilliseconds:F1} ms");
             }
             catch (Exception exc)
             {
@@ -227,6 +261,7 @@ public static class PathRestorer
         IReadOnlyList<string>? thyPaths = null,
         string? pathIndexPath = null)
     {
+        var started = Stopwatch.StartNew();
         var idxPath = reader.IdxPath;
         if (idxPath is null)
         {
@@ -290,7 +325,7 @@ public static class PathRestorer
             restored += RestoreScriptBytecodePaths(reader, stem);
         }
 
-        Log.Info($"Path restore: {restored}/{reader.Indices.Count} entries named for {Path.GetFileName(idxPath)}");
+        Log.Info($"Path restore: {restored}/{reader.Indices.Count} entries named for {Path.GetFileName(idxPath)} in {started.Elapsed.TotalMilliseconds:F1} ms");
         return restored;
     }
 

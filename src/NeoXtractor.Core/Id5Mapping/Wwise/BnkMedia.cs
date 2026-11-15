@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using NeoXtractor.Core.Audio.Wwise;
@@ -439,8 +440,13 @@ public static class BnkMedia
     }
 
     /// <summary>Mount the banks stored in the package into a fresh event index.</summary>
-    public static int MountArchiveBanks(IdxWpkFile archive, WwiseEventIndex wwiseIndex) =>
-        wwiseIndex.MountBanks(EnumerateBankData(archive));
+    public static int MountArchiveBanks(IdxWpkFile archive, WwiseEventIndex wwiseIndex)
+    {
+        var started = Stopwatch.StartNew();
+        var mounted = wwiseIndex.MountBanks(EnumerateBankData(archive));
+        Log.Info($"Wwise: scanned package banks for {Path.GetFileName(archive.IdxPath ?? "archive")} in {started.Elapsed.TotalMilliseconds:F1} ms");
+        return mounted;
+    }
 
     private static IEnumerable<byte[]> EnumerateBankData(IdxWpkFile archive)
     {
