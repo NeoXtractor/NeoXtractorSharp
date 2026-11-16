@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>NeoXtractor.Plugin.IdentityV.Ui</RootNamespace>
+    <!-- Deployed next to the Identity V plugin so the host finds it as a
+         companion assembly instead of a separate game. -->
+    <PluginFolder>IdentityV</PluginFolder>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IdentityV\NeoXtractor.Plugin.IdentityV.csproj" />
+    <ProjectReference Include="..\..\NeoXtractor.Gui.Abstractions\NeoXtractor.Gui.Abstractions.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,16 +1,27 @@
 <Project>
 
   <!-- Hands one plugin's dll and its data/ folder to the host, which copies
-       them into plugins/<Game>/ so the plugin is self-contained. -->
+       them into plugins/<Game>/ so the plugin is self-contained. A companion
+       assembly (for example the *.Ui one) can target an existing plugin folder
+       through <PluginFolder>. -->
   <Target Name="GetGamePluginOutput" Returns="@(GamePluginOutput)">
+    <PropertyGroup>
+      <PluginFolderName Condition="'$(PluginFolder)' != ''">$(PluginFolder)</PluginFolderName>
+      <PluginFolderName Condition="'$(PluginFolder)' == ''">$([System.IO.Path]::GetFileName('$(MSBuildProjectDirectory)'))</PluginFolderName>
+    </PropertyGroup>
     <ItemGroup>
       <GamePluginOutput Include="$(TargetDir)$(AssemblyName).dll">
-        <PluginDirectory>$([System.IO.Path]::GetFileName('$(MSBuildProjectDirectory)'))</PluginDirectory>
+        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
         <PluginSubdirectory></PluginSubdirectory>
       </GamePluginOutput>
       <GamePluginOutput Include="$(TargetDir)data\**\*">
-        <PluginDirectory>$([System.IO.Path]::GetFileName('$(MSBuildProjectDirectory)'))</PluginDirectory>
+        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
         <PluginSubdirectory>data\%(RecursiveDir)</PluginSubdirectory>
+      </GamePluginOutput>
+      <GamePluginOutput Include="$(TargetDir)$(AssemblyName).deps.json"
+                        Condition="Exists('$(TargetDir)$(AssemblyName).deps.json')">
+        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
+        <PluginSubdirectory></PluginSubdirectory>
       </GamePluginOutput>
     </ItemGroup>
   </Target>

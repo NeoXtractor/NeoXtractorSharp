@@ -14,6 +14,7 @@ using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Abstractions;
+using NeoXtractor.Gui.Plugins;
 using NeoXtractor.Gui.Filter;
 using NeoXtractor.Gui.Models;
 using NeoXtractor.Gui.Settings;
@@ -280,21 +281,16 @@ public partial class MainWindow : Window
         try
         {
             var wwise = _config?.WwiseEventMap == true;
+            var gameId = _config?.GameId;
             var reader = await Task.Run(() => ArchiveFactory.Open(
                 path,
                 _config?.ReadOptions,
-                new WpkOpenOptions { MergeCounterpart = wwise, RestorePaths = wwise }));
-
-            // Tell the reader which game it belongs to, so path restoration can
-            // pick that game's tables instead of the default plugin.
-            if (reader is IdxWpkFile idxReader && !string.IsNullOrEmpty(_config?.GameId))
-            {
-                idxReader.GameId = _config.GameId;
-                if (wwise && !ReferenceEquals(PathMapping.Resolve(idxReader.GameId), PathMapping.Support))
+                new WpkOpenOptions
                 {
-                    idxReader.ApplyPathMapping();
-                }
-            }
+                    MergeCounterpart = wwise,
+                    RestorePaths = wwise,
+                    GameId = gameId,
+                }));
 
             _file = reader;
             Preview.Archive = reader;
@@ -1163,7 +1159,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (GamePlugins.Get(_config?.GameId ?? string.Empty) is not IGameUiExtension ui)
+        if (GameUiExtensions.Find(_config?.GameId) is not { } ui)
         {
             await ShowMessageAsync("ID5 Path Mapping",
                 "This game does not provide a path mapping dialog.", okOnly: true);

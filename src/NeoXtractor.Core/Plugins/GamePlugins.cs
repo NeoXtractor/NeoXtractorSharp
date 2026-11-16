@@ -13,6 +13,10 @@ namespace NeoXtractor.Core.Plugins;
 public static class GamePlugins
 {
     public const string AssemblyPrefix = "NeoXtractor.Plugin.";
+
+    /// <summary>Suffix of desktop companion assemblies, which Core never loads.</summary>
+    public const string UiSuffix = ".Ui";
+
     public const string PluginFolderName = "plugins";
 
     private static readonly Lazy<IReadOnlyList<GamePlugin>> Cached = new(Discover);
@@ -75,6 +79,12 @@ public static class GamePlugins
                          .EnumerateFiles(directory, $"{AssemblyPrefix}*.dll", search)
                          .OrderBy(value => value, StringComparer.Ordinal))
             {
+                if (Path.GetFileNameWithoutExtension(path)
+                    .EndsWith(UiSuffix, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 try
                 {
                     var name = AssemblyName.GetAssemblyName(path);
@@ -117,7 +127,6 @@ public static class GamePlugins
                 {
                     if (Activator.CreateInstance(type) is GamePlugin plugin)
                     {
-                        plugin.Initialize();
                         plugins.Add(plugin);
                     }
                 }
@@ -139,13 +148,35 @@ public static class GamePlugins
             unique.Add(plugin);
         }
 
+        // Initialize only the surviving plugins: an ignored duplicate must not
+        // get a chance to overwrite the global mapping registry.
+        foreach (var plugin in unique)
+        {
+            try
+            {
+                plugin.Initialize();
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"Failed to initialize game plugin {plugin.GameId}: {exception.Message}");
+            }
+        }
+
         Log.Info($"Game plugins: {string.Join(", ", unique.Select(plugin => plugin.GameId))}");
         return unique;
     }
 
-    private static bool IsPluginAssembly(Assembly assembly) =>
-        !assembly.IsDynamic &&
-        assembly.GetName().Name?.StartsWith(AssemblyPrefix, StringComparison.Ordinal) == true;
+    /// <summary>
+    /// Game plugins only; <c>*.Ui.dll</c> companions are loaded by the desktop
+    /// host so a command-line host never pulls in the UI framework.
+    /// </summary>
+    private static bool IsPluginAssembly(Assembly assembly)
+    {
+        var name = assembly.GetName().Name;
+        return !assembly.IsDynamic &&
+               name?.StartsWith(AssemblyPrefix, StringComparison.Ordinal) == true &&
+               !name.EndsWith(UiSuffix, StringComparison.Ordinal);
+    }
 
     private static IEnumerable<Type> GetTypes(Assembly assembly)
     {

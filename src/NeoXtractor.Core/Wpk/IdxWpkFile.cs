@@ -52,12 +52,15 @@ public sealed class IdxWpkFile : IArchiveReader
     private readonly WpkPayloadProcessor _payloadProcessor = new();
 
     public IdxWpkFile(string filePath, NpkReadOptions? options = null,
-        bool mergeCounterpart = false, bool restorePaths = false)
+        bool mergeCounterpart = false, bool restorePaths = false, string? gameId = null)
     {
         FilePath = filePath;
         Options = options ?? new NpkReadOptions();
         MergeCounterpart = mergeCounterpart;
         RestorePaths = restorePaths;
+        // Set before the automatic restore below so the package is named with
+        // its own game's tables instead of the default plugin's.
+        GameId = gameId;
         BaseDir = Path.GetDirectoryName(Path.GetFullPath(filePath)) ?? ".";
         BaseStem = Path.GetFileNameWithoutExtension(filePath);
         PathResolver = new WpkPathResolver(this);

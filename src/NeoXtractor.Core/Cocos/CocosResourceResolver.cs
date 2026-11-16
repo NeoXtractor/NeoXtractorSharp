@@ -404,7 +404,7 @@ public sealed partial class CocosResourceResolver
         {
             foreach (string candidate in HashCandidates(candidateBase, extension))
             {
-                uint key = PathMapping.Support?.HashPath(candidate) ?? 0;
+                uint key = PathMapping.Resolve((_archive as IdxWpkFile)?.GameId)?.HashPath(candidate) ?? 0;
                 if (_thyKeys!.TryGetValue(key, out string? md5) &&
                     md5 is not null &&
                     _md5Index!.TryGetValue(md5, out int index))
@@ -479,7 +479,7 @@ public sealed partial class CocosResourceResolver
         {
             return false;
         }
-        var support = PathMapping.Support;
+        var support = PathMapping.Resolve((_archive as IdxWpkFile)?.GameId);
         if (support is null)
         {
             return false;

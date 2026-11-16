@@ -93,6 +93,17 @@
     <Warning Text="NeoXtractor: game assets (assets/configs, assets/data) were not found. The GUI will build without game configs, themes or fonts." />
   </Target>
 
+  <!-- Publish output needs its own copy: $(OutDir) points at bin/.../ at that
+       point, so the Build-time copy above does not reach publish/. -->
+  <Target Name="CopyGamePluginsOnPublish" AfterTargets="Publish">
+    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="GamePluginOutput" />
+    </MSBuild>
+    <Copy SourceFiles="@(GamePluginOutput)"
+          DestinationFiles="@(GamePluginOutput->'$(PublishDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
   <!-- Copy each plugin into plugins/<Game>/ so GamePlugins discovers it at run time. -->
   <Target Name="CopyGamePlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">

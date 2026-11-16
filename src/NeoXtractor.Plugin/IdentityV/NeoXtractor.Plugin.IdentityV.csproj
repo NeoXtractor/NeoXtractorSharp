@@ -4,9 +4,7 @@
     <RootNamespace>NeoXtractor.Plugin.IdentityV</RootNamespace>
   </PropertyGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\..\NeoXtractor.Gui.Abstractions\NeoXtractor.Gui.Abstractions.csproj" />
-  </ItemGroup>
+
 
   <ItemGroup>
     <!-- Shipped next to the plugin dll; the host copies data/ into

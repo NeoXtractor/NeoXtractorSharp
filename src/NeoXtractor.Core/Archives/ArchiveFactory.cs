@@ -26,6 +26,9 @@ public sealed record WpkOpenOptions
 {
     public bool MergeCounterpart { get; init; }
     public bool RestorePaths { get; init; }
+
+    /// <summary>Game plugin id, so path restoration uses that game's tables.</summary>
+    public string? GameId { get; init; }
 }
 
 /// <summary>Detects the container magic and opens the matching reader.</summary>
@@ -48,7 +51,7 @@ public static class ArchiveFactory
         if (magic.SequenceEqual(WpkConstants.IdxMagic) || magic.SequenceEqual(WpkConstants.WpkMagic))
         {
             var wpk = wpkOptions ?? new WpkOpenOptions();
-            return new IdxWpkFile(path, options, wpk.MergeCounterpart, wpk.RestorePaths);
+            return new IdxWpkFile(path, options, wpk.MergeCounterpart, wpk.RestorePaths, wpk.GameId);
         }
 
         throw new InvalidDataException($"Unsupported archive: {path} (magic {Convert.ToHexString(magic)})");
