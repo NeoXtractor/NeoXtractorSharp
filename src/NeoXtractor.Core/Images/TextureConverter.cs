@@ -256,9 +256,9 @@ public static class TextureConverter
     }
 
     /// <summary>
-    /// Convert a DDS file. Uses Pfim (the managed DDS/DXT decoder) and falls
-    /// back to the same DX10 BGRA/BGRX path as core/images.py.
+    /// Convert a DDS file using Pfim, with a fallback for DX10 BGRA/BGRX formats.
     /// </summary>
+    /// <remarks>Volume textures return the first depth slice.</remarks>
     public static ImageData ConvertDds(byte[] data)
     {
         try
@@ -271,7 +271,10 @@ public static class TextureConverter
             }
             return FromPfimImage(image);
         }
-        catch
+        catch when (data.Length >= 132
+                    && data.AsSpan(0, 4).SequenceEqual("DDS "u8)
+                    && data.AsSpan(84, 4).SequenceEqual("DX10"u8)
+                    && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(128, 4)) is 87 or 91 or 88 or 93)
         {
             return DdsDxgiFallback(data);
         }
@@ -286,6 +289,21 @@ public static class TextureConverter
 
         switch (image.Format)
         {
+            case ImageFormat.Rgb8:
+            {
+                var rgba = new byte[checked(width * height * 4)];
+                for (var y = 0; y < height; y++)
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        var gray = data[y * stride + x];
+                        var dst = (y * width + x) * 4;
+                        rgba[dst] = rgba[dst + 1] = rgba[dst + 2] = gray;
+                        rgba[dst + 3] = 255;
+                    }
+                }
+                return new ImageData(width, height, rgba);
+            }
             case ImageFormat.Rgba32:
             {
                 var rgba = new byte[width * height * 4];
