@@ -115,6 +115,9 @@ public sealed class ConfigManagerWindow : Window
         return names;
     }
 
+    private static bool IsPluginConfig(GameConfig config) =>
+        !string.IsNullOrEmpty(config.GameId);
+
     private bool IsCurrent(GameConfig config) =>
         _currentConfig?.Invoke() is { } current && current.Equals(config);
 
@@ -131,6 +134,7 @@ public sealed class ConfigManagerWindow : Window
             }
             var config = dialog.GetConfig();
             _configManager.AddConfig(config);
+            _configManager.SaveConfigFile(config);
             RefreshConfigList();
             await MessageDialog.ShowAsync(this, "Success",
                 $"Config '{config.Name}' added successfully");
@@ -168,6 +172,13 @@ public sealed class ConfigManagerWindow : Window
                 return;
             }
 
+            if (IsPluginConfig(config))
+            {
+                await MessageDialog.ShowAsync(this, "Warning",
+                    $"Config '{configName}' comes from a game plugin and cannot be edited.");
+                return;
+            }
+
             if (IsCurrent(config) && IsFileLoaded())
             {
                 await MessageDialog.ShowAsync(this, "Warning",
@@ -190,6 +201,11 @@ public sealed class ConfigManagerWindow : Window
             }
             var edited = dialog.GetConfig();
             _configManager.UpdateConfig(index, edited);
+            if (!string.Equals(config.Name, edited.Name, StringComparison.Ordinal))
+            {
+                _configManager.RemoveConfigFile(config.Name);
+            }
+            _configManager.SaveConfigFile(edited);
             RefreshConfigList();
             await MessageDialog.ShowAsync(this, "Success",
                 $"Config '{edited.Name}' updated successfully");
@@ -214,6 +230,12 @@ public sealed class ConfigManagerWindow : Window
         foreach (var name in names)
         {
             var config = _configManager.GetConfig(name);
+            if (config is not null && IsPluginConfig(config))
+            {
+                await MessageDialog.ShowAsync(this, "Warning",
+                    $"Config '{name}' comes from a game plugin and cannot be deleted.");
+                return;
+            }
             if (config is not null && IsCurrent(config) && IsFileLoaded())
             {
                 await MessageDialog.ShowAsync(this, "Warning",
@@ -236,6 +258,7 @@ public sealed class ConfigManagerWindow : Window
             foreach (var name in names)
             {
                 _configManager.RemoveConfig(name);
+                _configManager.RemoveConfigFile(name);
             }
             RefreshConfigList();
             await MessageDialog.ShowAsync(this, "Success", names.Count == 1
@@ -296,10 +319,12 @@ public sealed class ConfigManagerWindow : Window
 
         try
         {
-            if (!Directory.Exists(AppPaths.ConfigsPath))
+            if (!Directory.Exists(AppPaths.ConfigsPath) ||
+                !Directory.EnumerateFiles(AppPaths.ConfigsPath, "*.json").Any())
             {
                 await MessageDialog.ShowAsync(this, "Warning",
-                    "Default configs directory not found.");
+                    "No config files in the configs folder yet. "
+                    + "Configs you add or edit are written there.");
                 return;
             }
 
@@ -341,6 +366,14 @@ public sealed class ConfigManagerWindow : Window
         if (selected.Count == 0)
         {
             await MessageDialog.ShowAsync(this, "Error", "No matching configs found.");
+            return;
+        }
+
+        var pluginConfig = selected.FirstOrDefault(IsPluginConfig);
+        if (pluginConfig is not null)
+        {
+            await MessageDialog.ShowAsync(this, "Warning",
+                $"Config '{pluginConfig.Name}' comes from a game plugin and cannot be exported.");
             return;
         }
 

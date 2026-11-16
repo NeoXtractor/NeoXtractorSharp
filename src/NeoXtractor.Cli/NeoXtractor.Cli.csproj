@@ -13,6 +13,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
+    <!-- Built for ordering only: plugins are copied to plugins/<Game>/ and
+         discovered at run time, so the CLI references none of them. -->
+    <ProjectReference Include="..\NeoXtractor.Plugin\*\*.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <GamePluginProject Include="..\NeoXtractor.Plugin\*\*.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,5 +35,15 @@
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Copy each plugin into plugins/<Game>/ so GamePlugins discovers it at run time. -->
+  <Target Name="CopyGamePlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="GamePluginOutput" />
+    </MSBuild>
+    <Copy SourceFiles="@(GamePluginOutput)"
+          DestinationFiles="@(GamePluginOutput->'$(OutDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

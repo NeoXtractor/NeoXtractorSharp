@@ -26,7 +26,6 @@ public sealed record WpkOpenOptions
 {
     public bool MergeCounterpart { get; init; }
     public bool RestorePaths { get; init; }
-    public IReadOnlyList<string>? ThyPaths { get; init; }
 }
 
 /// <summary>Detects the container magic and opens the matching reader.</summary>

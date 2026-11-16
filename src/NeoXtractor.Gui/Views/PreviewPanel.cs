@@ -3,6 +3,7 @@ using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Utils;
 using NeoXtractor.Gui.Viewers;
@@ -213,6 +214,7 @@ public sealed class PreviewPanel : UserControl
                 return;
             }
             viewer.IsVisible = false;
+            Log.Warning($"Preview failed: {exception.Message}");
             _message.Text = exception.Message;
             _message.IsVisible = true;
         }

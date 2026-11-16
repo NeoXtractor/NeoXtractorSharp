@@ -108,11 +108,64 @@ public sealed class ConfigManager
         }
     }
 
+    /// <summary>
+    /// Writes a config to the user-editable configs folder. The folder is only
+    /// populated when the user adds or edits a config, so a fresh install keeps
+    /// everything in settings until then.
+    /// </summary>
+    public bool SaveConfigFile(GameConfig config)
+    {
+        try
+        {
+            Directory.CreateDirectory(AppPaths.ConfigsPath);
+            File.WriteAllText(ConfigFilePath(config.Name),
+                JsonSerializer.SerializeToNode(config, JsonOptions)?.ToJsonString(JsonOptions) ?? "{}");
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Log.Error($"Failed to save config '{config.Name}': {exception.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Removes the config's JSON file when it was written before.</summary>
+    public void RemoveConfigFile(string name)
+    {
+        try
+        {
+            var path = ConfigFilePath(name);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error($"Failed to delete config '{name}': {exception.Message}");
+        }
+    }
+
+    private static string ConfigFilePath(string name)
+    {
+        foreach (var invalid in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(invalid, '_');
+        }
+        return Path.Combine(AppPaths.ConfigsPath, $"{name}.json");
+    }
+
     public void SaveToSettings(SettingsManager settings)
     {
         var array = new JsonArray();
         foreach (var config in Configs)
         {
+            // Plugin configs are rebuilt from their plugin on every start, so
+            // persisting them would freeze an outdated copy after an update.
+            if (!string.IsNullOrEmpty(config.GameId))
+            {
+                continue;
+            }
             array.Add(JsonSerializer.SerializeToNode(config, JsonOptions));
         }
         settings.Set("gameconfigs", array, true);
@@ -148,37 +201,37 @@ public sealed class ConfigManager
         }
     }
 
-    public int MergeDefaultConfigs(SettingsManager settings, string path = "configs")
+    /// <summary>
+    /// Adds game definitions supplied by plugins. Existing entries keep their
+    /// saved values so user edits are not overwritten by an upgrade.
+    /// </summary>
+    public int MergePluginConfigs(SettingsManager settings, IEnumerable<GameConfig> configs)
     {
-        if (!Directory.Exists(path))
+        var changed = 0;
+        foreach (var config in configs)
         {
-            return 0;
-        }
-
-        var defaults = new ConfigManager();
-        try
-        {
-            defaults.LoadFromPath(path);
-        }
-        catch (Exception exception)
-        {
-            Log.Error($"Failed to read default configs from {path}: {exception.Message}");
-            return 0;
-        }
-
-        var added = 0;
-        foreach (var config in defaults.Configs)
-        {
-            if (GetConfig(config.Name) is null)
+            var index = GetConfigIndex(config.Name);
+            if (index is null)
             {
                 AddConfig(config);
-                added += 1;
+                changed += 1;
+                continue;
+            }
+
+            // Builds before the game id existed persisted plugin configs as
+            // plain user entries; replace those copies so the plugin stays
+            // authoritative and they stop being editable.
+            if (string.IsNullOrEmpty(Configs[index.Value].GameId))
+            {
+                UpdateConfig(index.Value, config);
+                changed += 1;
             }
         }
-        if (added > 0)
+        if (changed > 0)
         {
             SaveToSettings(settings);
         }
-        return added;
+        return changed;
     }
+
 }

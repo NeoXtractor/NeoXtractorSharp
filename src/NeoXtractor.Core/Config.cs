@@ -11,6 +11,10 @@ public sealed record GameConfig
 {
     public string Name { get; set; } = "Default";
 
+    /// <summary>Plugin id that produced this config (for example <c>identity_v</c>).</summary>
+    [JsonPropertyName("game_id")]
+    public string? GameId { get; set; }
+
     [JsonPropertyName("read_options")]
     public Npk.NpkReadOptions? ReadOptions { get; set; }
 

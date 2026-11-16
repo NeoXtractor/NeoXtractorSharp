@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Formats;
-using NeoXtractor.Core.Id5Mapping;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Wpk;
@@ -27,6 +27,12 @@ public sealed class IdxWpkFile : IArchiveReader
     public List<NpkIndex> Indices { get; } = [];
     IReadOnlyList<NpkIndex> IArchiveReader.Indices => Indices;
     public int FileCount { get; internal set; }
+
+    /// <summary>Plugin id of the game this package belongs to, when known.</summary>
+    public string? GameId { get; set; }
+
+    /// <summary>Updates the entry count after a plugin reshaped the index.</summary>
+    public void SetFileCount(int count) => FileCount = count;
     public string Mode { get; private set; } = string.Empty;
     public string? IdxPath { get; private set; }
     public string? WpkPath { get; private set; }
@@ -94,7 +100,7 @@ public sealed class IdxWpkFile : IArchiveReader
 
         if (Mode == "idx" && RestorePaths)
         {
-            PathRestorer.RestoreArchivePaths(this);
+            PathMapping.Resolve(GameId)?.RestorePaths(this);
         }
     }
 
@@ -108,7 +114,7 @@ public sealed class IdxWpkFile : IArchiveReader
         {
             return 0;
         }
-        var restored = PathRestorer.RestoreArchivePaths(this, thyPaths, pathIndexPath);
+        var restored = PathMapping.Resolve(GameId)?.RestorePaths(this, thyPaths, pathIndexPath) ?? 0;
         foreach (var (index, entry) in Entries)
         {
             if (index < Indices.Count)

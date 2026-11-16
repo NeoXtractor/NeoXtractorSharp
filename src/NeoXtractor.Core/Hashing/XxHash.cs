@@ -14,7 +14,7 @@ public static class XxHash
         XxHash32.HashToUInt32(data, unchecked((int)seed));
 
     /// <summary>xxHash32 of a little-endian u32 key.</summary>
-    internal static uint Key(uint key, uint seed)
+    public static uint Key(uint key, uint seed)
     {
         Span<byte> buffer = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(buffer, key);

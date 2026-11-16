@@ -4,10 +4,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using NeoXtractor.Core.Archives;
-using NeoXtractor.Core.Id5Mapping;
-using NeoXtractor.Core.Id5Mapping.Tools;
 using NeoXtractor.Core.Images;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Wpk;
 
@@ -405,7 +404,7 @@ public sealed partial class CocosResourceResolver
         {
             foreach (string candidate in HashCandidates(candidateBase, extension))
             {
-                uint key = PathHashIndex.Xxh32(Encoding.UTF8.GetBytes(candidate), PathHashIndex.SeedKey);
+                uint key = PathMapping.Support?.HashPath(candidate) ?? 0;
                 if (_thyKeys!.TryGetValue(key, out string? md5) &&
                     md5 is not null &&
                     _md5Index!.TryGetValue(md5, out int index))
@@ -480,13 +479,18 @@ public sealed partial class CocosResourceResolver
         {
             return false;
         }
+        var support = PathMapping.Support;
+        if (support is null)
+        {
+            return false;
+        }
 
         try
         {
             var keys = new Dictionary<uint, string>();
-            foreach (string thyPath in PathRestorer.ThyCandidates(reader.IdxPath))
+            foreach (string thyPath in support.ThyCandidates(reader.IdxPath))
             {
-                foreach (var (key, md5) in Thy.LoadThyKeys(thyPath))
+                foreach (var (key, md5) in support.LoadThyKeys(thyPath))
                 {
                     keys[key] = md5;
                 }

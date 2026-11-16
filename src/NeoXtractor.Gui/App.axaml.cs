@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Plugins;
+using NeoXtractor.Gui.Abstractions;
 using NeoXtractor.Gui.Settings;
 using NeoXtractor.Gui.Theme;
 
@@ -17,6 +19,26 @@ public partial class App : Application
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
+    /// <summary>
+    /// Adds the built-in game definitions plus any assemblies dropped into
+    /// <c>plugins/game_types</c>. Existing configs keep their saved values.
+    /// </summary>
+    private void MergeGamePlugins()
+    {
+        try
+        {
+            var merged = ConfigManager.MergePluginConfigs(SettingsManager, GamePlugins.CreateConfigs());
+            if (merged > 0)
+            {
+                Log.Info($"Merged {merged} game definition(s) from plugins.");
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error($"Failed to load game plugins: {exception.Message}");
+        }
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         Log.MinimumLevel = LogLevel.Info;
@@ -30,25 +52,27 @@ public partial class App : Application
         ConfigManager = new ConfigManager();
         ThemeManager = new ThemeManager();
 
+        // Plugins that ship UI must use the host's Avalonia types instead of
+        // loading a second copy with a different Window identity.
+        GamePlugins.SharedTypes =
+        [
+            typeof(GamePlugin),
+            typeof(IGameUiExtension),
+            typeof(Avalonia.Controls.Window),
+            typeof(Avalonia.Controls.Control),
+        ];
+
         var firstRun = !File.Exists(AppPaths.SettingsPath);
         if (firstRun)
         {
             Log.Info("First run, setting up default settings.");
-            try
-            {
-                ConfigManager.LoadFromPath(AppPaths.ConfigsPath);
-            }
-            catch (Exception exception)
-            {
-                Log.Error($"Failed to read default configs: {exception.Message}");
-            }
-            ConfigManager.SaveToSettings(SettingsManager);
         }
         else
         {
             ConfigManager.LoadFromSettings(SettingsManager);
-            ConfigManager.MergeDefaultConfigs(SettingsManager, AppPaths.ConfigsPath);
         }
+
+        MergeGamePlugins();
 
         ThemeManager.SetTheme(SettingsManager.GetString("appearance.theme", "system"));
 

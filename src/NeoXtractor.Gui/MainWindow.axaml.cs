@@ -8,10 +8,12 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
-using NeoXtractor.Core.Id5Mapping.Wwise;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Wpk;
+using NeoXtractor.Gui.Abstractions;
 using NeoXtractor.Gui.Filter;
 using NeoXtractor.Gui.Models;
 using NeoXtractor.Gui.Settings;
@@ -45,7 +47,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<Type, ViewerTabWindow> _viewerWindows = [];
     private IArchiveReader? _file;
     private GameConfig? _config;
-    private WwiseEventIndex? _wwiseIndex;
+    private IWwiseMapping? _wwiseIndex;
     private bool _loading;
     private bool _loadingCancelled;
     private bool _listLocked;
@@ -136,14 +138,14 @@ public partial class MainWindow : Window
             ToolsMenu.Items.Add(item);
         }
         ToolsMenu.Items.Add(new Separator());
+        // Hidden until a config whose game plugin provides the dialog is
+        // selected; the GUI itself has no built-in path mapping UI.
         var id5 = new MenuItem
         {
-            Header = "ID5 Path Mapping...",
+            Header = "Path Mapping...",
             IsEnabled = false,
+            IsVisible = false,
         };
-        ToolTip.SetTip(id5,
-            "Identity V only: restore vfs paths from the two .thy name tables "
-            + "(and label Wwise events for wwise.idx).");
         id5.Click += (_, _) => OpenId5Window();
         ToolsMenu.Items.Add(id5);
     }
@@ -168,11 +170,26 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Shows the path-mapping entry only when the active config's game plugin
+    /// actually provides that dialog; the GUI has no built-in mapping UI.
+    /// </summary>
     private void UpdateId5MenuState()
     {
-        if (ToolsMenu.Items.Count > 0 && ToolsMenu.Items[^1] is MenuItem id5)
+        if (ToolsMenu.Items.Count == 0 || ToolsMenu.Items[^1] is not MenuItem id5)
         {
-            id5.IsEnabled = _config?.WwiseEventMap == true;
+            return;
+        }
+
+        var ui = _config?.GameId is { Length: > 0 } gameId
+            ? GamePlugins.Get(gameId) as IGameUiExtension
+            : null;
+        var available = ui is not null && _config?.WwiseEventMap == true;
+        id5.IsVisible = available;
+        id5.IsEnabled = available;
+        if (ui is not null)
+        {
+            id5.Header = ui.PathMappingMenuTitle;
         }
     }
 
@@ -268,6 +285,17 @@ public partial class MainWindow : Window
                 _config?.ReadOptions,
                 new WpkOpenOptions { MergeCounterpart = wwise, RestorePaths = wwise }));
 
+            // Tell the reader which game it belongs to, so path restoration can
+            // pick that game's tables instead of the default plugin.
+            if (reader is IdxWpkFile idxReader && !string.IsNullOrEmpty(_config?.GameId))
+            {
+                idxReader.GameId = _config.GameId;
+                if (wwise && !ReferenceEquals(PathMapping.Resolve(idxReader.GameId), PathMapping.Support))
+                {
+                    idxReader.ApplyPathMapping();
+                }
+            }
+
             _file = reader;
             Preview.Archive = reader;
 
@@ -341,14 +369,19 @@ public partial class MainWindow : Window
             if (wwise && IsWwiseArchive(path) && reader is IdxWpkFile idxFile)
             {
                 var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
+                var mapping = PathMapping.Resolve(idxFile.GameId);
                 _wwiseIndex = await Task.Run(() =>
                 {
-                    var index = new WwiseEventIndex();
+                    var index = mapping?.CreateWwiseMapping();
+                    if (index is null)
+                    {
+                        return null;
+                    }
                     index.LoadBundledIndex();
                     index.AutodetectThy(path);
-                    BnkMedia.MountArchiveBanks(idxFile, index);
-                    BnkMedia.ExpandBanks(idxFile, index, dedupeMedia);
-                    BnkMedia.ApplyBankLabels(idxFile, index);
+                    index.MountArchiveBanks(idxFile);
+                    index.ExpandBanks(idxFile, dedupeMedia);
+                    index.ApplyBankLabels(idxFile);
                     return index;
                 });
                 RebuildRows();
@@ -1130,17 +1163,18 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new Id5PathMappingWindow(idxFile, idxFile.IdxPath, _wwiseIndex);
-        if (!await window.ShowDialog<bool>(this))
+        if (GamePlugins.Get(_config?.GameId ?? string.Empty) is not IGameUiExtension ui)
         {
+            await ShowMessageAsync("ID5 Path Mapping",
+                "This game does not provide a path mapping dialog.", okOnly: true);
             return;
         }
 
-        if (window.Index is not null)
+        if (await ui.ShowPathMappingDialogAsync(this, idxFile, _wwiseIndex) is { } mapping)
         {
-            _wwiseIndex = window.Index;
+            _wwiseIndex = mapping;
         }
-        if (_file is IdxWpkFile idx && _wwiseIndex is not null)
+        if (_file is IdxWpkFile idx && _wwiseIndex is { } wwiseIndex)
         {
             var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
             var isWwise = IsWwiseArchive(idx.IdxPath);
@@ -1150,9 +1184,9 @@ public partial class MainWindow : Window
                 // packages just get their restored paths labelled.
                 if (isWwise)
                 {
-                    BnkMedia.ExpandBanks(idx, _wwiseIndex, dedupeMedia);
+                    wwiseIndex.ExpandBanks(idx, dedupeMedia);
                 }
-                BnkMedia.ApplyBankLabels(idx, _wwiseIndex);
+                wwiseIndex.ApplyBankLabels(idx);
             });
         }
 

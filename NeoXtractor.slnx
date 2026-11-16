@@ -2,4 +2,14 @@
   <Project Path="src/NeoXtractor.Cli/NeoXtractor.Cli.csproj" />
   <Project Path="src/NeoXtractor.Core/NeoXtractor.Core.csproj" />
   <Project Path="src/NeoXtractor.Gui/NeoXtractor.Gui.csproj" />
+  <Project Path="src/NeoXtractor.Gui.Abstractions/NeoXtractor.Gui.Abstractions.csproj" />
+  <Folder Name="/Plugins/">
+    <Project Path="src/NeoXtractor.Plugin/Generic/NeoXtractor.Plugin.Generic.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/IdentityV/NeoXtractor.Plugin.IdentityV.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/Hpma/NeoXtractor.Plugin.Hpma.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/InflaNew/NeoXtractor.Plugin.InflaNew.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/OmyOmrc/NeoXtractor.Plugin.OmyOmrc.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/Smc/NeoXtractor.Plugin.Smc.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/Wj/NeoXtractor.Plugin.Wj.csproj" />
+  </Folder>
 </Solution>

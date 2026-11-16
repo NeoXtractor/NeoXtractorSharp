@@ -21,17 +21,8 @@
     <PackageReference Include="Pfim" Version="0.11.4" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <PackageReference Include="System.IO.Hashing" Version="11.0.0" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Include="Id5Mapping\Data\path_index.bin">
-      <Link>id5mapping\paths\path_index.bin</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="Id5Mapping\Data\wwise_event_hash_index.bin">
-      <Link>id5mapping\wwise\wwise_event_hash_index.bin</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <!-- Loads NeoXtractor.Plugin.* assemblies with their own dependency context. -->
+    <PackageReference Include="McMaster.NETCore.Plugins" Version="2.0.0" />
   </ItemGroup>
 
 </Project>

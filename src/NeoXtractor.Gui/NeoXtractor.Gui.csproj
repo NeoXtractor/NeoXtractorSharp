@@ -36,6 +36,16 @@
 
   <ItemGroup>
     <ProjectReference Include="..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
+    <ProjectReference Include="..\NeoXtractor.Gui.Abstractions\NeoXtractor.Gui.Abstractions.csproj" />
+    <!-- Built for ordering only: the GUI does not reference plugin assemblies,
+         they are copied to plugins/<Game>/ and discovered at run time. -->
+    <ProjectReference Include="..\NeoXtractor.Plugin\*\*.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <GamePluginProject Include="..\NeoXtractor.Plugin\*\*.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -81,6 +91,16 @@
 
   <Target Name="WarnMissingPythonAssets" BeforeTargets="PrepareForBuild" Condition="'$(PythonAssetsDir)' == ''">
     <Warning Text="NeoXtractor: game assets (assets/configs, assets/data) were not found. The GUI will build without game configs, themes or fonts." />
+  </Target>
+
+  <!-- Copy each plugin into plugins/<Game>/ so GamePlugins discovers it at run time. -->
+  <Target Name="CopyGamePlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
+      <Output TaskParameter="TargetOutputs" ItemName="GamePluginOutput" />
+    </MSBuild>
+    <Copy SourceFiles="@(GamePluginOutput)"
+          DestinationFiles="@(GamePluginOutput->'$(OutDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

@@ -5,12 +5,10 @@ using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Hashing;
-using NeoXtractor.Core.Id5Mapping;
-using NeoXtractor.Core.Id5Mapping.Tools;
-using NeoXtractor.Core.Id5Mapping.Wwise;
 using NeoXtractor.Core.Images;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Video.NewBasis;
 using NeoXtractor.Core.Wpk;
 using NeoXtractor.Core.XmlConverter;
@@ -30,6 +28,10 @@ internal static class Program
         var command = args[0];
         var options = ParseOptions(args[1..]);
 
+        // Discover game plugins once so their IDX tables are registered before
+        // any package is opened.
+        _ = GamePlugins.Installed;
+
         if (options.TryGetValue("log-level", out var level) && Enum.TryParse<LogLevel>(level, true, out var parsed))
         {
             Log.MinimumLevel = parsed;
@@ -42,6 +44,13 @@ internal static class Program
 
         try
         {
+            // Game plugins contribute their own commands (index builders and
+            // converters), so the CLI stays free of game-specific code.
+            if (FindGameCommand(command) is { } gameCommand)
+            {
+                return gameCommand.Run(options);
+            }
+
             return command switch
             {
                 "list" => List(options),
@@ -51,8 +60,6 @@ internal static class Program
                 "nbs" => ConvertNbs(options),
                 "bindict" => BindictCommand.Run(options),
                 "mesh" => MeshCommand.Run(options),
-                "pathindex" => PathIndexCommand.Run(options),
-                "wwiseindex" => WwiseIndexCommand.Run(options),
                 "info" => Info(options),
                 "selftest" => SelfTest(options),
                 "--version" or "version" => PrintVersion(),
@@ -741,7 +748,7 @@ internal static class Program
                 var data = Convert.FromHexString(item.GetProperty("data").GetString()!);
                 Check($"xxh32(seed={item.GetProperty("seed").GetUInt32()})",
                     item.GetProperty("hash").GetUInt32().ToString(),
-                    PathHashIndex.Xxh32(data, item.GetProperty("seed").GetUInt32()).ToString());
+                    XxHash.Hash32(data, item.GetProperty("seed").GetUInt32()).ToString());
             }
         }
 
@@ -921,130 +928,64 @@ internal static class Program
         return failed > 0 ? 1 : 0;
     }
 
+    private static IGameCommand? FindGameCommand(string name) =>
+        GamePlugins.Installed
+            .SelectMany(plugin => plugin.Commands)
+            .FirstOrDefault(command => string.Equals(command.Name, name, StringComparison.OrdinalIgnoreCase));
     private static void RunExtraVectors(string testsDirectory, Action<string, string, string> check)
     {
         BindictCommand.RunVectors(testsDirectory, check);
         MeshCommand.RunVectors(testsDirectory, check);
         RunCustomXmlVectors(testsDirectory, check);
-        RunId5Vectors(testsDirectory, check);
+        RunPluginVectors(testsDirectory, check);
     }
 
-    private static void RunId5Vectors(string testsDirectory, Action<string, string, string> check)
+    /// <summary>
+    /// Runs the vector files contributed by game plugins; each case is delegated
+    /// to the plugin so the CLI keeps no game-specific test code.
+    /// </summary>
+    private static void RunPluginVectors(string testsDirectory, Action<string, string, string> check)
     {
-        var path = Path.Combine(testsDirectory, "id5mapping_vectors.json");
-        if (!File.Exists(path))
+        foreach (var plugin in GamePlugins.Installed)
         {
-            return;
-        }
-
-        using var document = JsonDocument.Parse(File.ReadAllText(path));
-        foreach (var entry in document.RootElement.EnumerateArray())
-        {
-            var kind = entry.GetProperty("kind").GetString() ?? "unknown";
-            var name = entry.TryGetProperty("name", out var nameElement)
-                ? nameElement.GetString() ?? "unnamed"
-                : "unnamed";
-            var expected = entry.TryGetProperty("expected", out var expectedElement)
-                ? expectedElement.GetString() ?? string.Empty
-                : string.Empty;
-            string actual;
-            try
+            if (plugin.SelfTest is not { } selfTest)
             {
-                switch (kind)
+                continue;
+            }
+
+            var path = Path.Combine(testsDirectory, selfTest.VectorsFileName);
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            foreach (var entry in document.RootElement.EnumerateArray())
+            {
+                var kind = entry.GetProperty("kind").GetString() ?? "unknown";
+                var name = entry.TryGetProperty("name", out var nameElement)
+                    ? nameElement.GetString() ?? "unnamed"
+                    : "unnamed";
+                var expected = entry.TryGetProperty("expected", out var expectedElement)
+                    ? expectedElement.GetString() ?? string.Empty
+                    : string.Empty;
+
+                string actual;
+                try
                 {
-                    case "hash":
+                    if (!selfTest.TryRun(kind, entry, out actual))
                     {
-                        var input = entry.GetProperty("input").GetString() ?? string.Empty;
-                        var seed = entry.TryGetProperty("seed", out var seedElement) ? seedElement.GetUInt32() : 0u;
-                        actual = $"fnv1={Fnv.Hash1(input)} xxh32={XxHash.Hash32(Encoding.UTF8.GetBytes(input), seed)}";
-                        break;
-                    }
-                    case "path_lookup":
-                    {
-                        var index = PathRestorer.GetPathIndex();
-                        var key = entry.GetProperty("key").GetUInt32();
-                        var item = entry.GetProperty("item").GetUInt32();
-                        actual = index?.Lookup(key, item) ?? "MISSING-INDEX";
-                        break;
-                    }
-                    case "wwise_lookup":
-                    {
-                        var eventName = entry.GetProperty("name").GetString() ?? string.Empty;
-                        var index = PathRestorer.GetWwiseEventIndex();
-                        actual = index is null
-                            ? "MISSING-INDEX"
-                            : index.NameByHash.TryGetValue(Fnv.Hash1(eventName), out var resolved)
-                                ? resolved
-                                : "NOT-FOUND";
-                        break;
-                    }
-                    case "marshal_filename":
-                    {
-                        var input = Convert.FromHexString(entry.GetProperty("input").GetString() ?? string.Empty);
-                        actual = MarshalCodeReader.ReadFilename(input) ?? string.Empty;
-                        break;
-                    }
-                    case "pathindex_roundtrip":
-                    {
-                        var input = Convert.FromHexString(entry.GetProperty("input").GetString() ?? string.Empty);
-                        var buildTime = entry.GetProperty("build_time").GetUInt32();
-                        var json = PathIndexJson.BuildJsonText(input);
-                        actual = Convert.ToHexString(PathIndexJson.JsonToBinBytes(json, buildTime)).ToLowerInvariant();
-                        break;
-                    }
-                    case "path_index_build":
-                    {
-                        var paths = entry.GetProperty("paths").EnumerateArray()
-                            .Select(item => item.GetString() ?? string.Empty)
-                            .ToList();
-                        var buildTime = entry.GetProperty("build_time").GetUInt32();
-                        actual = Convert.ToHexString(PathIndexBuilder.BuildIndex(paths, buildTime)).ToLowerInvariant();
-                        break;
-                    }
-                    case "pathindex_bundled_json":
-                    {
-                        var bin = FindBundledPathIndex();
-                        if (bin is null)
-                        {
-                            actual = "MISSING-ASSET";
-                        }
-                        else
-                        {
-                            var text = PathIndexJson.BuildJsonText(File.ReadAllBytes(bin));
-                            actual = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
-                        }
-                        break;
-                    }
-                    default:
                         actual = $"UNKNOWN-KIND: {kind}";
-                        break;
+                    }
                 }
-            }
-            catch (Exception exception)
-            {
-                actual = $"EXCEPTION: {exception.Message}";
-            }
-            check($"id5.{kind}({name})", expected, actual);
-        }
-    }
-
-    private static string? FindBundledPathIndex()
-    {
-        foreach (var root in AssetPaths.SearchRoots())
-        {
-            foreach (var candidate in new[]
-                     {
-                         Path.Combine(root, "id5mapping", "paths", "path_index.bin"),
-                         Path.Combine(root, "path_index.bin"),
-                     })
-            {
-                if (File.Exists(candidate))
+                catch (Exception exception)
                 {
-                    return candidate;
+                    actual = $"EXCEPTION: {exception.Message}";
                 }
+
+                check($"id5.{kind}({name})", expected, actual);
             }
         }
-        return null;
     }
 
     private static void RunCustomXmlVectors(string testsDirectory, Action<string, string, string> check)

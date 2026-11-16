@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- Shared settings for every game plugin project under this folder. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
+  </ItemGroup>
+
+</Project>
