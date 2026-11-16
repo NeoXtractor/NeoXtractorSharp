@@ -15,13 +15,16 @@
     <ProjectReference Include="..\NeoXtractor.Core\NeoXtractor.Core.csproj" />
     <!-- Built for ordering only: plugins are copied to plugins/<Game>/ and
          discovered at run time, so the CLI references none of them. -->
+    <!-- UI companions are desktop-only: the CLI neither builds nor copies them. -->
     <ProjectReference Include="..\NeoXtractor.Plugin\*\*.csproj"
+                      Exclude="..\NeoXtractor.Plugin\*\*.Ui.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <GamePluginProject Include="..\NeoXtractor.Plugin\*\*.csproj" />
+    <GamePluginProject Include="..\NeoXtractor.Plugin\*\*.csproj"
+                       Exclude="..\NeoXtractor.Plugin\*\*.Ui.csproj" />
   </ItemGroup>
 
   <ItemGroup>

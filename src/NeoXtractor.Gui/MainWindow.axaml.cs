@@ -182,9 +182,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var ui = _config?.GameId is { Length: > 0 } gameId
-            ? GamePlugins.Get(gameId) as IGameUiExtension
-            : null;
+        var ui = GameUiExtensions.Find(_config?.GameId);
         var available = ui is not null && _config?.WwiseEventMap == true;
         id5.IsVisible = available;
         id5.IsEnabled = available;

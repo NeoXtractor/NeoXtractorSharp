@@ -1,9 +1,8 @@
 <Project>
 
-  <!-- Hands one plugin's dll and its data/ folder to the host, which copies
-       them into plugins/<Game>/ so the plugin is self-contained. A companion
-       assembly (for example the *.Ui one) can target an existing plugin folder
-       through <PluginFolder>. -->
+  <!-- Collects one plugin's outputs for the host to copy into plugins/<Game>/.
+       Uses project items rather than $(TargetDir) wildcards, because the host
+       often builds everything into one shared OutputPath. -->
   <Target Name="GetGamePluginOutput" Returns="@(GamePluginOutput)">
     <PropertyGroup>
       <PluginFolderName Condition="'$(PluginFolder)' != ''">$(PluginFolder)</PluginFolderName>
@@ -14,14 +13,31 @@
         <PluginDirectory>$(PluginFolderName)</PluginDirectory>
         <PluginSubdirectory></PluginSubdirectory>
       </GamePluginOutput>
-      <GamePluginOutput Include="$(TargetDir)data\**\*">
-        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
-        <PluginSubdirectory>data\%(RecursiveDir)</PluginSubdirectory>
-      </GamePluginOutput>
       <GamePluginOutput Include="$(TargetDir)$(AssemblyName).deps.json"
                         Condition="Exists('$(TargetDir)$(AssemblyName).deps.json')">
         <PluginDirectory>$(PluginFolderName)</PluginDirectory>
         <PluginSubdirectory></PluginSubdirectory>
+      </GamePluginOutput>
+
+      <!-- Private dependencies travel with the plugin. Assemblies the host
+           already loads (Core, the UI contract, Avalonia) are excluded: they
+           must come from the host, not a second copy beside the plugin. -->
+      <GamePluginOutput Include="@(ReferenceCopyLocalPaths)"
+                        Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll'
+                                   and '%(ReferenceCopyLocalPaths.Filename)' != 'NeoXtractor.Core'
+                                   and '%(ReferenceCopyLocalPaths.Filename)' != 'NeoXtractor.Gui.Abstractions'
+                                   and '%(ReferenceCopyLocalPaths.Filename)' != 'McMaster.NETCore.Plugins'
+                                   and $([System.String]::Copy('%(ReferenceCopyLocalPaths.Filename)').StartsWith('Avalonia')) == 'False'">
+        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
+        <PluginSubdirectory></PluginSubdirectory>
+      </GamePluginOutput>
+
+      <!-- Data files declared as content, keeping their linked subfolder. -->
+      <PluginDataContent Include="@(Content)"
+                         Condition="'%(Content.CopyToOutputDirectory)' != ''" />
+      <GamePluginOutput Include="@(PluginDataContent->'%(FullPath)')">
+        <PluginDirectory>$(PluginFolderName)</PluginDirectory>
+        <PluginSubdirectory>$([System.IO.Path]::GetDirectoryName('%(PluginDataContent.Link)'))\</PluginSubdirectory>
       </GamePluginOutput>
     </ItemGroup>
   </Target>
