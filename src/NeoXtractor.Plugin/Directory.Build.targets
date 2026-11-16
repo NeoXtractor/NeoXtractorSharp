@@ -33,13 +33,16 @@
       </GamePluginOutput>
 
       <!-- Data files declared as content, keeping their linked subfolder.
-           Visual Studio also supplies default Content items without a Link;
-           GetDirectoryName('') would throw MSB4184, so filter them out. -->
+           Compute the subfolder on the content item itself: Visual Studio
+           expands metadata expressions over every GamePluginOutput item, and
+           GetDirectoryName('') then throws MSB4184 for items without a Link. -->
       <PluginDataContent Include="@(Content)"
-                         Condition="'%(Content.CopyToOutputDirectory)' != '' and '%(Content.Link)' != ''" />
+                         Condition="'%(Content.CopyToOutputDirectory)' != '' and '%(Content.Link)' != ''">
+        <DataSubdirectory>$([System.IO.Path]::GetDirectoryName('%(Link)'))\</DataSubdirectory>
+      </PluginDataContent>
       <GamePluginOutput Include="@(PluginDataContent->'%(FullPath)')">
         <PluginDirectory>$(PluginFolderName)</PluginDirectory>
-        <PluginSubdirectory>$([System.IO.Path]::GetDirectoryName('%(PluginDataContent.Link)'))\</PluginSubdirectory>
+        <PluginSubdirectory>%(PluginDataContent.DataSubdirectory)</PluginSubdirectory>
       </GamePluginOutput>
     </ItemGroup>
   </Target>
