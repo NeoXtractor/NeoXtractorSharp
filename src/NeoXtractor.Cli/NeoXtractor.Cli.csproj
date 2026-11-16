@@ -43,20 +43,28 @@
        point, so the Build-time copy above does not reach publish/. -->
   <Target Name="CopyGamePluginsOnPublish" AfterTargets="Publish">
     <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
-      <Output TaskParameter="TargetOutputs" ItemName="GamePluginOutput" />
+      <Output TaskParameter="TargetOutputs" ItemName="AllPublishPluginOutput" />
     </MSBuild>
-    <Copy SourceFiles="@(GamePluginOutput)"
-          DestinationFiles="@(GamePluginOutput->'$(PublishDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
+    <ItemGroup>
+      <PublishPluginOutput Include="@(AllPublishPluginOutput)"
+                           Condition="!Exists('$(PublishDir)%(AllPublishPluginOutput.Filename)%(AllPublishPluginOutput.Extension)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PublishPluginOutput)"
+          DestinationFiles="@(PublishPluginOutput->'$(PublishDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
 
   <!-- Copy each plugin into plugins/<Game>/ so GamePlugins discovers it at run time. -->
   <Target Name="CopyGamePlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
     <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
-      <Output TaskParameter="TargetOutputs" ItemName="GamePluginOutput" />
+      <Output TaskParameter="TargetOutputs" ItemName="AllBuildPluginOutput" />
     </MSBuild>
-    <Copy SourceFiles="@(GamePluginOutput)"
-          DestinationFiles="@(GamePluginOutput->'$(OutDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
+    <ItemGroup>
+      <BuildPluginOutput Include="@(AllBuildPluginOutput)"
+                         Condition="!Exists('$(OutDir)%(AllBuildPluginOutput.Filename)%(AllBuildPluginOutput.Extension)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BuildPluginOutput)"
+          DestinationFiles="@(BuildPluginOutput->'$(OutDir)plugins\%(PluginDirectory)\%(PluginSubdirectory)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
   </Target>
 
