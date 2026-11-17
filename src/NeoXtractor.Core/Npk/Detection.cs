@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using NeoXtractor.Core.Infrastructure;
@@ -10,12 +9,6 @@ namespace NeoXtractor.Core.Npk;
 /// </summary>
 public static partial class Detection
 {
-    // Detection is called twice per entry (source extension + final extension).
-    // Cache on a full-content digest without retaining the payload itself.
-    private static readonly Dictionary<(uint Flags, int Length, byte[] Digest), string> ExtCache = [];
-    private const int ExtCacheMax = 262144;
-    private static readonly Lock CacheGate = new();
-
     [GeneratedRegex(@"\d{1,3}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,3}:\d{2}:\d{2}[,.]\d{3}")]
     private static partial Regex SrtTiming();
 
@@ -517,30 +510,14 @@ public static partial class Detection
         return null;
     }
 
-    /// <summary>Get the file extension based on file signature (get_ext).</summary>
-    public static string GetExt(byte[] data, NpkEntryDataFlags flags)
-    {
-        if (data.Length == 0)
-        {
-            return "empty";
-        }
-
-        var key = ((uint)flags, data.Length, SHA256.HashData(data));
-        lock (CacheGate)
-        {
-            if (ExtCache.TryGetValue(key, out var cached))
-            {
-                return cached;
-            }
-
-            var ext = GetExtUncached(data, flags);
-            if (ExtCache.Count < ExtCacheMax)
-            {
-                ExtCache[key] = ext;
-            }
-            return ext;
-        }
-    }
+    /// <summary>
+    /// Get the file extension based on file signature (get_ext). Each entry is
+    /// detected once or twice, so a content-keyed cache only added a full-file
+    /// SHA256 per call (plus a global lock and an unbounded map) without ever
+    /// hitting: byte[] keys compared by reference.
+    /// </summary>
+    public static string GetExt(byte[] data, NpkEntryDataFlags flags) =>
+        data.Length == 0 ? "empty" : GetExtUncached(data, flags);
 
     private static string GetExtUncached(byte[] data, NpkEntryDataFlags flags)
     {
