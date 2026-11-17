@@ -279,8 +279,7 @@ public sealed class SettingsWindow : Window
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*") };
         row.Children.Add(Label("Default mesh format:"));
-        _meshFormatCombo.Items.Add(new OptionItem(
-            "Original (no conversion), keeps .mesh bytes", "original"));
+        _meshFormatCombo.Items.Add(new OptionItem("Keep origin", "original"));
         foreach (var format in MeshConverter.Formats)
         {
             _meshFormatCombo.Items.Add(new OptionItem(

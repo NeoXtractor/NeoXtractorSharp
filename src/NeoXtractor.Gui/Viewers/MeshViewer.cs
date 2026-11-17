@@ -1557,8 +1557,7 @@ public sealed class MeshViewer : ViewerBase
 
         // Export row: pick a writer, then pick where to save it. The list comes
         // from MeshConverter, so every format the CLI supports shows up here.
-        _exportFormat.Items.Add(new ExportChoice(
-            OriginalFormatKey, "Original (no conversion), keeps .mesh bytes", string.Empty));
+        _exportFormat.Items.Add(new ExportChoice(OriginalFormatKey, "Keep origin", string.Empty));
         foreach (var format in MeshConverter.Formats)
         {
             _exportFormat.Items.Add(new ExportChoice(
@@ -1703,7 +1702,7 @@ public sealed class MeshViewer : ViewerBase
             DefaultExtension = extension.TrimStart('.'),
             FileTypeChoices =
             [
-                new FilePickerFileType(isOriginal ? "Original mesh bytes" : choice.Display)
+                new FilePickerFileType(isOriginal ? "Keep origin" : choice.Display)
                 {
                     Patterns = [$"*{extension}"],
                 },
