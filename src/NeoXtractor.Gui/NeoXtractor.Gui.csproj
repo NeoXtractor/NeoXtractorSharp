@@ -39,9 +39,12 @@
     <ProjectReference Include="..\NeoXtractor.Gui.Abstractions\NeoXtractor.Gui.Abstractions.csproj" />
     <!-- Built for ordering only: the GUI does not reference plugin assemblies,
          they are copied to plugins/<Game>/ and discovered at run time. -->
+    <!-- Plugins stay RID-free: publishing with -r win-x64 must not look for
+         plugin output under bin/<config>/<tfm>/win-x64/. -->
     <ProjectReference Include="..\NeoXtractor.Plugin\*\*.csproj"
                       ReferenceOutputAssembly="false"
-                      Private="false" />
+                      Private="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishDir;OutputPath;BaseOutputPath" />
   </ItemGroup>
 
   <ItemGroup>
@@ -96,7 +99,8 @@
   <!-- Publish output needs its own copy: $(OutDir) points at bin/.../ at that
        point, so the Build-time copy above does not reach publish/. -->
   <Target Name="CopyGamePluginsOnPublish" AfterTargets="Publish">
-    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
+    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishDir;OutputPath;BaseOutputPath">
       <Output TaskParameter="TargetOutputs" ItemName="AllPublishPluginOutput" />
     </MSBuild>
     <!-- Only ship files the host does not already have; plugins must not
@@ -112,7 +116,8 @@
 
   <!-- Copy each plugin into plugins/<Game>/ so GamePlugins discovers it at run time. -->
   <Target Name="CopyGamePlugins" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
-    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true">
+    <MSBuild Projects="@(GamePluginProject)" Targets="GetGamePluginOutput" BuildInParallel="true"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishDir;OutputPath;BaseOutputPath">
       <Output TaskParameter="TargetOutputs" ItemName="AllBuildPluginOutput" />
     </MSBuild>
     <ItemGroup>
