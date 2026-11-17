@@ -12,6 +12,22 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <!-- VideoLAN.LibVLC.Windows enables every architecture when Platform is
+         AnyCPU, which copies win-x64 + win-x86 + win-arm64 (~300 MB). Turn all
+         three off first, then enable only the one matching the publish RID,
+         otherwise the package's AnyCPU defaults turn the others back on. -->
+    <VlcWindowsX64Enabled>false</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+
+    <VlcWindowsX64Enabled Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled Condition="'$(RuntimeIdentifier)' == 'win-x86'">true</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled Condition="'$(RuntimeIdentifier)' == 'win-arm64'">true</VlcWindowsArm64Enabled>
+
+    <!-- Local Windows builds carry no RID: default to x64 so audio/video works
+         during development. -->
+    <VlcWindowsX64Enabled Condition="'$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">true</VlcWindowsX64Enabled>
   </PropertyGroup>
 
   <ItemGroup>
