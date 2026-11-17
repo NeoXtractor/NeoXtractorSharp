@@ -176,6 +176,22 @@ internal static class Program
     {
         var readOptions = new NpkReadOptions();
 
+        // --game takes the configuration from an installed plugin, so the CLI
+        // uses the same keys as the GUI instead of a hand-written config file.
+        if (options.TryGetValue("game", out var gameId) && !string.IsNullOrEmpty(gameId))
+        {
+            if (GamePlugins.Get(gameId) is not { } plugin)
+            {
+                throw new ArgumentException($"unknown game plugin: {gameId}");
+            }
+            var gameConfig = plugin.CreateConfig();
+            if (gameConfig.ReadOptions is not null)
+            {
+                readOptions = gameConfig.ReadOptions with { };
+            }
+            Log.Info($"Game plugin: {plugin.GameId} ({plugin.DisplayName})");
+        }
+
         if (options.TryGetValue("config", out var configPath))
         {
             var config = GameConfig.FromFile(configPath);
@@ -225,6 +241,7 @@ internal static class Program
         {
             MergeCounterpart = options.ContainsKey("merge-counterpart"),
             RestorePaths = options.ContainsKey("restore-paths"),
+            GameId = options.GetValueOrDefault("game"),
         });
     }
 
@@ -431,6 +448,7 @@ internal static class Program
         {
             MergeCounterpart = options.ContainsKey("merge-counterpart"),
             RestorePaths = options.ContainsKey("restore-paths"),
+            GameId = options.GetValueOrDefault("game"),
         });
         var exported = 0;
         var failed = 0;
