@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using NeoXtractor.Core.Mesh;
+using NeoXtractor.Core.Mesh.Formats;
 
 namespace NeoXtractor.Cli;
 

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Mesh.Formats;
 using NeoXtractor.Gui.Settings;
 using NeoXtractor.Gui.Theme;
 
@@ -19,6 +20,7 @@ public sealed class SettingsWindow : Window
     private readonly ComboBox _msaaCombo = new();
     private readonly ComboBox _audioCombo = new();
     private readonly ComboBox _nbsCombo = new();
+    private readonly ComboBox _meshFormatCombo = new();
     private readonly CheckBox _dedupeCheck = new();
     private readonly TextBlock _themeDescription = new();
     private readonly TextBlock _currentBackend = new();
@@ -40,11 +42,25 @@ public sealed class SettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = ThemeBrushes.Background;
 
-        var layout = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
-        layout.Children.Add(BuildAppearanceGroup());
-        layout.Children.Add(BuildGraphicsGroup());
-        layout.Children.Add(BuildAudioGroup());
-        layout.Children.Add(BuildVideoGroup());
+        // General keeps the application/graphics options; everything that
+        // controls what gets written to disk lives under Export.
+        var tabs = new TabControl();
+        tabs.Items.Add(new TabItem
+        {
+            Header = "General",
+            Content = new ScrollViewer
+            {
+                Content = GroupPanel(BuildAppearanceGroup(), BuildGraphicsGroup()),
+            },
+        });
+        tabs.Items.Add(new TabItem
+        {
+            Header = "Export",
+            Content = new ScrollViewer
+            {
+                Content = GroupPanel(BuildMeshGroup(), BuildAudioGroup(), BuildVideoGroup()),
+            },
+        });
 
         var actions = new StackPanel
         {
@@ -63,10 +79,29 @@ public sealed class SettingsWindow : Window
         };
         actions.Children.Add(apply);
         actions.Children.Add(save);
+
+        var layout = new Grid
+        {
+            Margin = new Thickness(16),
+            RowDefinitions = new RowDefinitions("*,Auto"),
+        };
+        Grid.SetRow(tabs, 0);
+        Grid.SetRow(actions, 1);
+        layout.Children.Add(tabs);
         layout.Children.Add(actions);
 
-        Content = new ScrollViewer { Content = layout };
+        Content = layout;
         LoadSettings();
+    }
+
+    private static StackPanel GroupPanel(params Control[] groups)
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 8, 0, 0), Spacing = 10 };
+        foreach (var group in groups)
+        {
+            panel.Children.Add(group);
+        }
+        return panel;
     }
 
     private static TextBlock Label(string text) => new()
@@ -238,6 +273,30 @@ public sealed class SettingsWindow : Window
         return Group("Audio Settings", panel);
     }
 
+    private Control BuildMeshGroup()
+    {
+        var panel = new StackPanel { Spacing = 8 };
+
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*") };
+        row.Children.Add(Label("Default mesh format:"));
+        _meshFormatCombo.Items.Add(new OptionItem(
+            "Original (no conversion), keeps .mesh bytes", "original"));
+        foreach (var format in MeshConverter.Formats)
+        {
+            _meshFormatCombo.Items.Add(new OptionItem(
+                $"{format.Name} (*{format.Extension})", format.Key));
+        }
+        _meshFormatCombo.Width = 300;
+        Grid.SetColumn(_meshFormatCombo, 1);
+        row.Children.Add(_meshFormatCombo);
+        panel.Children.Add(row);
+
+        panel.Children.Add(HintText(
+            "Pre-selected when the mesh viewer opens; you can still switch format "
+            + "in its Export row before saving."));
+        return Group("Mesh Settings", panel);
+    }
+
     private Control BuildVideoGroup()
     {
         var panel = new StackPanel { Spacing = 6 };
@@ -309,6 +368,8 @@ public sealed class SettingsWindow : Window
 
         SelectByValue(_msaaCombo, _settings.Get("graphics.msaa", 4));
 
+        SelectByValue(_meshFormatCombo, _settings.GetString("export.mesh_format", "original"));
+
         SelectByValue(_audioCombo, _settings.GetString("audio.wwise_export", "origin"));
         UpdateAudioWarning();
 
@@ -328,6 +389,8 @@ public sealed class SettingsWindow : Window
             (_backendCombo.SelectedItem as OptionItem)?.Value is int backend ? backend : GraphicsBackend.Auto);
         _settings.Set("graphics.msaa",
             (_msaaCombo.SelectedItem as OptionItem)?.Value is int msaa ? msaa : 4);
+        _settings.Set("export.mesh_format",
+            (_meshFormatCombo.SelectedItem as OptionItem)?.Value as string ?? "original");
         _settings.Set("audio.wwise_export",
             (_audioCombo.SelectedItem as OptionItem)?.Value as string ?? "origin");
         _settings.Set("audio.wwise_dedupe_media", _dedupeCheck.IsChecked == true);
