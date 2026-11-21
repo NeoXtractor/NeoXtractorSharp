@@ -30,13 +30,14 @@ public sealed class NbsVideoData
 
 public static class Nbs
 {
-    private static uint U32(byte[] data, int offset) =>
-        BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4));
+    private static uint U32(ReadOnlySpan<byte> data, int offset) =>
+        BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset, 4));
 
     private static (int Width, int Height) Vp9KeyframeSize(byte[] frame)
     {
         // Read width/height from a restored VP9 keyframe (profile 0 only).
-        if ((frame[0] >> 4) != 0x8 || !frame.AsSpan(1, 3).SequenceEqual(new byte[] { 0x49, 0x83, 0x42 }))
+        if (frame.Length < 9 || (frame[0] >> 4) != 0x8
+            || !frame.AsSpan(1, 3).SequenceEqual(new byte[] { 0x49, 0x83, 0x42 }))
         {
             throw new InvalidDataException("not a profile 0 VP9 keyframe");
         }
@@ -52,166 +53,212 @@ public static class Nbs
         return ((int)((value >> 20) & 0xFFFF) + 1, (int)((value >> 4) & 0xFFFF) + 1);
     }
 
-    private static (NbsAudio? Audio, Dictionary<string, JsonElement> Meta) ParseAudio(
-        byte[] data, IReadOnlyDictionary<int, uint> sections)
+    private static NbsAudio ParseAudio(ReadOnlySpan<byte> section)
     {
-        if (!sections.TryGetValue(3, out var section3))
+        if (section.Length < 18)
         {
-            return (null, []);
+            throw new InvalidDataException("truncated NBS audio header");
         }
 
-        var meta = new Dictionary<string, JsonElement>();
-        if (sections.TryGetValue(21, out var pos21))
+        var channels = section[1];
+        var sampleRate = U32(section, 2);
+        var sampleCount = BinaryPrimitives.ReadUInt64LittleEndian(section.Slice(6, 8));
+        var mp3Length = U32(section, 14);
+        var payload = section[18..];
+        if (sampleRate > int.MaxValue || mp3Length < 2 || mp3Length > payload.Length
+            || payload[0] != 0xFF || (payload[1] & 0xE0) != 0xE0)
         {
-            var length = (int)U32(data, (int)pos21);
-            try
+            throw new InvalidDataException("audio block is malformed (bad header, length or MP3 sync word)");
+        }
+
+        return new NbsAudio(channels, (int)sampleRate, sampleCount, payload[..(int)mp3Length].ToArray());
+    }
+
+    private static Dictionary<string, JsonElement> ParseMeta(ReadOnlyMemory<byte> section)
+    {
+        var meta = new Dictionary<string, JsonElement>();
+        if (section.Length < 4)
+        {
+            return meta;
+        }
+
+        var length = U32(section.Span, 0);
+        if (length > section.Length - 4)
+        {
+            return meta;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(section.Slice(4, (int)length));
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                var json = System.Text.Encoding.UTF8.GetString(
-                    data, (int)pos21 + 4, length);
-                using var document = JsonDocument.Parse(json);
                 foreach (var property in document.RootElement.EnumerateObject())
                 {
                     meta[property.Name] = property.Value.Clone();
                 }
             }
-            catch
-            {
-                // Metadata is optional; ignore malformed JSON.
-            }
+        }
+        catch (JsonException)
+        {
+            // Optional metadata can be skipped without affecting the media tracks.
         }
 
-        var start = (int)section3;
-        var channels = data[start + 1];
-        var sampleRate = (int)U32(data, start + 2);
-        var sampleCount = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(start + 6, 8));
-        var mp3Length = (int)U32(data, start + 14);
-        if (start + 18 + mp3Length > data.Length)
-        {
-            throw new InvalidDataException("audio block is malformed (bad length or MP3 sync word)");
-        }
-        var mp3 = data[(start + 18)..(start + 18 + mp3Length)];
-        if (mp3.Length != mp3Length || mp3[0] != 0xFF || (mp3[1] & 0xE0) != 0xE0)
-        {
-            throw new InvalidDataException("audio block is malformed (bad length or MP3 sync word)");
-        }
-        return (new NbsAudio(channels, sampleRate, sampleCount, mp3), meta);
+        return meta;
     }
 
-    /// <summary>Parse a .nbs file. Raises InvalidDataException when malformed.</summary>
+    /// <summary>Parse a directory-based .nbs file.</summary>
+    /// <exception cref="InvalidDataException">The media data is malformed or uses an unsupported layout.</exception>
     public static NbsVideoData Parse(byte[] data)
     {
-        if (data.Length < 64)
+        if (data.Length < 3)
         {
             throw new InvalidDataException("file too small to be a .nbs archive");
         }
+        if (data[0] <= 1)
+        {
+            throw new InvalidDataException($"legacy NBS version {data[0]} is not supported");
+        }
+
         var sectionCount = data[2];
-        if (sectionCount is < 3 or > 32 || 3 + 5 * sectionCount + 26 > data.Length)
+        var directoryEnd = 3 + 5 * sectionCount;
+        if (sectionCount is < 3 or > 32 || directoryEnd > data.Length)
         {
             throw new InvalidDataException("bad header, not a valid .nbs archive");
         }
-        var sections = new Dictionary<int, uint>();
+
+        var sections = new Dictionary<int, int>();
         for (var i = 0; i < sectionCount; i++)
         {
-            sections[data[3 + 5 * i]] = U32(data, 4 + 5 * i);
+            var type = data[3 + 5 * i];
+            var offset = U32(data, 4 + 5 * i);
+            if (offset < directoryEnd || offset >= data.Length || !sections.TryAdd(type, (int)offset))
+            {
+                throw new InvalidDataException($"invalid or duplicate NBS section {type}");
+            }
         }
-        if (!sections.ContainsKey(0) || !sections.ContainsKey(1) || !sections.ContainsKey(2)
-            || sections[0] < 3 + 5 * sectionCount)
+        if (!sections.TryGetValue(0, out var baseStart) || !sections.TryGetValue(1, out var keyStart)
+            || !sections.TryGetValue(2, out var videoStart))
         {
-            throw new InvalidDataException("bad section table, not a valid .nbs archive");
+            throw new InvalidDataException("missing required NBS sections");
+        }
+
+        int SectionEnd(int start) =>
+            sections.Values.Where(offset => offset > start).DefaultIfEmpty(data.Length).Min();
+
+        var baseInfo = data.AsSpan(baseStart, SectionEnd(baseStart) - baseStart);
+        if (baseInfo.Length < 26)
+        {
+            throw new InvalidDataException("truncated NBS base info");
+        }
+        var clipCount = baseInfo[0];
+        var headerW = U32(baseInfo, 2);
+        var headerH = U32(baseInfo, 6);
+        var frameCount = U32(baseInfo, 10);
+        var headerFps = U32(baseInfo, 14);
+        var declaredVideoStart = U32(baseInfo, 18);
+        var videoLength = U32(baseInfo, 22);
+        var sectionLimit = SectionEnd(videoStart);
+        if (videoLength > sectionLimit - videoStart || headerFps > int.MaxValue)
+        {
+            throw new InvalidDataException("invalid NBS video length or frame rate");
         }
 
         var warnings = new List<string>();
-        var bas = (int)sections[0];
-        var clipCount = data[bas];
-        var headerValues = new uint[5];
-        for (var i = 0; i < 5; i++)
-        {
-            headerValues[i] = U32(data, bas + 2 + 4 * i);
-        }
-        var headerW = (int)headerValues[0];
-        var headerH = (int)headerValues[1];
-        var frameCount = (int)headerValues[2];
-        var fps = headerValues[3] != 0 ? (int)headerValues[3] : 30;
-        var videoStart = (int)headerValues[4];
-
         if (clipCount != 1)
         {
             warnings.Add($"clip count is {clipCount} (samples use 1), treating as one sequence");
         }
-        if (videoStart != sections[2])
+        if (declaredVideoStart != videoStart)
         {
-            warnings.Add($"BaseInfo video offset {videoStart} != section {sections[2]}, using section table");
+            warnings.Add($"BaseInfo video offset {declaredVideoStart} != section {videoStart}, using section table");
         }
 
-        var key = (int)sections[1];
-        var keyCount = (int)U32(data, key);
-        if (keyCount is <= 0 or > 1_000_000 || key + 4 + 8L * keyCount > data.Length)
+        // A zero size leaves the following directory entry (or EOF) as the read limit.
+        var videoEnd = videoLength != 0 ? videoStart + (int)videoLength : sectionLimit;
+        if (frameCount == 0 || frameCount > (videoEnd - videoStart) / 5)
+        {
+            throw new InvalidDataException("invalid NBS frame count");
+        }
+
+        var keyInfo = data.AsSpan(keyStart, SectionEnd(keyStart) - keyStart);
+        if (keyInfo.Length < 4)
+        {
+            throw new InvalidDataException("truncated NBS keyframe index");
+        }
+        var keyCount = U32(keyInfo, 0);
+        if (keyCount > 1_000_000 || keyCount > (keyInfo.Length - 4) / 8)
         {
             throw new InvalidDataException("bad keyframe index, not a valid .nbs archive");
         }
-        var index = new List<(uint Offset, uint Time)>();
-        for (var i = 0; i < keyCount; i++)
-        {
-            index.Add((U32(data, key + 4 + 8 * i), U32(data, key + 8 + 8 * i)));
-        }
 
-        var pos = (int)sections[2];
-        var frames = new List<byte[]>(frameCount);
-        var starts = new HashSet<int>();
-        for (var i = 0; i < frameCount; i++)
+        var pos = videoStart;
+        var frames = new List<byte[]>();
+        var frameStarts = new List<int>();
+        for (var i = 0; i < (int)frameCount; i++)
         {
-            if (pos + 4 > data.Length)
+            if (videoEnd - pos < 4)
             {
-                throw new InvalidDataException($"frame {i}: data ends early");
+                throw new InvalidDataException($"frame {i}: video section ends early");
             }
-            var size = (int)U32(data, pos);
-            var end = pos + 4 + size;
-            if (size == 0 || end > data.Length)
+            var size = U32(data, pos);
+            if (size == 0 || size > videoEnd - pos - 4)
             {
                 throw new InvalidDataException($"frame {i}: bad size field ({size})");
             }
-            var frame = (byte[])data[(pos + 4)..end].Clone();
+
+            var frame = data.AsSpan(pos + 4, (int)size).ToArray();
             frame[0] ^= 0xB0;
             if (frame[0] >> 6 != 2)
             {
                 throw new InvalidDataException($"frame {i}: restored VP9 frame marker mismatch");
             }
             frames.Add(frame);
-            starts.Add(pos);
-            pos = end;
+            frameStarts.Add(pos);
+            pos += 4 + (int)size;
+        }
+        if (videoLength != 0 && pos != videoEnd)
+        {
+            throw new InvalidDataException($"video packets end at {pos}, expected {videoEnd}");
+        }
+        if (sectionLimit < data.Length && pos != sectionLimit)
+        {
+            warnings.Add($"video data ends at {pos}, next section starts at {sectionLimit}");
         }
 
-        // Frames may be followed by further sections (e.g. type 4); the video
-        // block ends where the next section starts, not necessarily at section 20.
-        var following = sections
-            .Where(kv => kv.Key != 2 && kv.Value > (uint)sections[2])
-            .Select(kv => (int)kv.Value)
-            .ToList();
-        if (following.Count > 0 && pos != following.Min())
+        var hit = 0;
+        for (var i = 0; i < (int)keyCount; i++)
         {
-            warnings.Add($"video data ends at {pos}, next section starts at {following.Min()}");
+            var frameNumber = U32(keyInfo, 4 + 8 * i);
+            var fileOffset = U32(keyInfo, 8 + 8 * i);
+            if (frameNumber < frameStarts.Count && fileOffset == frameStarts[(int)frameNumber])
+            {
+                hit++;
+            }
         }
-        var hit = index.Count(e => starts.Contains((int)e.Offset));
-        if (hit != index.Count)
+        if (hit != keyCount)
         {
-            warnings.Add($"only {hit}/{index.Count} keyframe index entries point at frame starts");
+            warnings.Add($"only {hit}/{keyCount} keyframe index entries point at the indexed frame starts");
         }
 
         var (width, height) = Vp9KeyframeSize(frames[0]);
-        if ((width, height) != (headerW, headerH))
+        if (width != headerW || height != headerH)
         {
             warnings.Add($"header size {headerW}x{headerH} != bitstream {width}x{height}, using bitstream");
         }
 
-        var (audio, meta) = ParseAudio(data, sections);
         return new NbsVideoData
         {
             Width = width,
             Height = height,
-            Fps = fps,
+            Fps = headerFps != 0 ? (int)headerFps : 30,
             Frames = frames,
-            Audio = audio,
-            Meta = meta,
+            Audio = sections.TryGetValue(3, out var audioStart)
+                ? ParseAudio(data.AsSpan(audioStart, SectionEnd(audioStart) - audioStart))
+                : null,
+            Meta = sections.TryGetValue(21, out var metaStart)
+                ? ParseMeta(data.AsMemory(metaStart, SectionEnd(metaStart) - metaStart))
+                : [],
             Warnings = warnings,
         };
     }
