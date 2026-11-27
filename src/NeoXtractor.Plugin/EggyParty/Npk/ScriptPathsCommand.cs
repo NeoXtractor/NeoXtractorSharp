@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Mapping.Nxtr;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Python;
@@ -18,7 +20,7 @@ internal sealed class ScriptPathsCommand : IGameCommand
     };
 
     public string Name => "eggyparty-script-paths";
-    public string Usage => "eggyparty-script-paths <android-script.npk> [-o <config.json>]";
+    public string Usage => "eggyparty-script-paths <android-script.npk|paths.json> [-o <config.json|index.bin>]";
 
     public int Run(IReadOnlyDictionary<string, string> options)
     {
@@ -33,9 +35,25 @@ internal sealed class ScriptPathsCommand : IGameCommand
         }
 
         var output = Path.GetFullPath(options.GetValueOrDefault("out") ?? Path.ChangeExtension(input, ".paths.json"));
-        if (!string.Equals(Path.GetExtension(output), ".json", StringComparison.OrdinalIgnoreCase))
+        var binary = Path.GetExtension(output).Equals(".bin", StringComparison.OrdinalIgnoreCase);
+        if (!binary && !Path.GetExtension(output).Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
-            throw new ArgumentException("The output path must end in .json.");
+            throw new ArgumentException("The output path must end in .json or .bin.");
+        }
+
+        if (Path.GetExtension(input).Equals(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!binary)
+            {
+                throw new ArgumentException("Choose a .bin output when converting a script path list.");
+            }
+            var config = GameConfig.FromFile(input);
+            if (config.EntryPathList is not { GameId: EggyPartyPlugin.Id } pathList
+                || config.EntrySignatureNameMap.Count != 0)
+            {
+                throw new ArgumentException("The input must be an EggyParty config with only an entry_path_list.");
+            }
+            return WriteBinary(pathList.Paths, output);
         }
 
         using var archive = ArchiveFactory.Open(input);
@@ -98,8 +116,16 @@ internal sealed class ScriptPathsCommand : IGameCommand
                 overrides.Add($"0x{signature:x}", path);
             }
         }
-        hashedPaths.Sort(StringComparer.Ordinal);
+        if (binary)
+        {
+            if (overrides.Count > 0)
+            {
+                throw new InvalidDataException($"Found {overrides.Count} nonmatching signatures. Use JSON to preserve them.");
+            }
+            return WriteBinary(hashedPaths, output);
+        }
 
+        hashedPaths.Sort(StringComparer.Ordinal);
         using var stream = File.Create(output);
         JsonSerializer.Serialize(stream, new
         {
@@ -110,6 +136,21 @@ internal sealed class ScriptPathsCommand : IGameCommand
         Console.WriteLine($"Recovered {paths.Count} paths from {archive.FileCount} entries " +
                           $"({overrides.Count} explicit signatures, {unreadable} unreadable or encrypted, " +
                           $"{ambiguous.Count} ambiguous signatures) -> {output}");
+        return 0;
+    }
+
+    private static int WriteBinary(IReadOnlyList<string> paths, string output)
+    {
+        var index = ScriptPathIndex.Build(paths);
+        if (index.Count == 0 || index.Count != paths.Distinct(StringComparer.Ordinal).Count())
+        {
+            throw new InvalidDataException("An embedded script index requires nonempty, unambiguous paths.");
+        }
+
+        var ordered = index.Values.Order(StringComparer.Ordinal).ToArray();
+        var data = NxtrPathIndexBuilder.BuildIndex(ordered, buildTime: 0);
+        File.WriteAllBytes(output, data);
+        Console.WriteLine($"Wrote {ordered.Length} script paths ({data.Length} bytes) -> {output}");
         return 0;
     }
 

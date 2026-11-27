@@ -191,9 +191,9 @@ smallest useful extraction within the current solution.
   there.
 - `Hashing/` contains reusable hash algorithms; it does not own
   path-recovery workflows.
-- `Mapping/` in Core owns the cross-game contracts and registry.
-  Keep hash/index-based game workflows in their headless plugins and
-  desktop mapping dialogs in the associated UI companion.
+- `Mapping/` in Core owns cross-game contracts, the registry, and the
+  NXTR binary codec. Keep game-specific hash lookup in headless plugins
+  and desktop mapping dialogs in the associated UI companion.
 - `Formats/` owns format-processor contracts, registration, and plugin
   loading. Concrete format parsing belongs in the appropriate domain.
 - `Python/` reads shared Python bytecode structures. Recover source paths
@@ -213,6 +213,10 @@ smallest useful extraction within the current solution.
   x86_32 with seed `0x9747B28C`. Keep path casing and verify the hash
   against the source index when generating a list. Explicit
   `entry_signature_name_map` mappings override calculated names.
+  The EggyParty plugin automatically loads its embedded NXTR script path
+  index when opening a matching NPK. Regenerate `Data/script_path_index.bin`
+  with `eggyparty-script-paths <verified-paths.json> -o <index.bin>` and
+  compare the resulting paths with the verified source list.
 - Game-specific archive formats implement `IArchiveProvider` in their plugin.
   `ArchiveFactory` and the desktop file picker discover providers. The
   EggyParty plugin opens NXPP manifests with adjacent shard files and replays

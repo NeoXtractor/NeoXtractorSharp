@@ -3,6 +3,6 @@
     <RootNamespace>NeoXtractor.Plugin.EggyParty</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Data/ScriptPaths.json" LogicalName="EggyParty.ScriptPaths.json" />
+    <EmbeddedResource Include="Data/script_path_index.bin" LogicalName="EggyParty.ScriptPathIndex" />
   </ItemGroup>
 </Project>

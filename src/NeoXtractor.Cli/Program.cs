@@ -98,7 +98,7 @@ internal static class Program
               neoxtractor-cli wwiseindex convert <input> [-o <output>]
               neoxtractor-cli wwiseindex info <bin>
               neoxtractor-cli wwiseindex build <events.py|json> [-o <bin>]
-              neoxtractor-cli eggyparty-script-paths <android-script.npk> [-o <config.json>]
+              neoxtractor-cli eggyparty-script-paths <android-script.npk|paths.json> [-o <config.json|index.bin>]
               neoxtractor-cli selftest [--vectors <vectors.json>]
               neoxtractor-cli --version
 

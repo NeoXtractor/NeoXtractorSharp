@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json;
+using NeoXtractor.Core.Mapping.Nxtr;
 using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Plugin.EggyParty.Npk;
@@ -58,10 +58,10 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
 
     private static IReadOnlyDictionary<string, string> LoadScriptPaths()
     {
-        using var stream = typeof(EggyPartyNpkExtension).Assembly.GetManifestResourceStream("EggyParty.ScriptPaths.json")
-            ?? throw new InvalidDataException("Missing embedded EggyParty script paths.");
-        var paths = JsonSerializer.Deserialize<string[]>(stream)
-            ?? throw new InvalidDataException("Invalid embedded EggyParty script paths.");
-        return ScriptPathIndex.Build(paths);
+        using var stream = typeof(EggyPartyNpkExtension).Assembly.GetManifestResourceStream("EggyParty.ScriptPathIndex")
+            ?? throw new InvalidDataException("Missing embedded EggyParty script path index.");
+        var data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        return ScriptPathIndex.Build(NxtrPathIndexReader.Read(data).Paths);
     }
 }
