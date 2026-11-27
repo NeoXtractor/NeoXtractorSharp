@@ -87,10 +87,13 @@
 
   <!-- Game configs (XOR/AES keys, signature name maps) and theme/data assets are
        bundled under assets/ at the solution root, so this tree builds and runs
-       on its own. An explicit PythonAssetsDir still wins when supplied. -->
+       on its own. An explicit PythonAssetsDir still wins when supplied.
+       Detection keys off assets/data: git cannot store empty directories, so a
+       clean clone has no assets/configs even though the themes and fonts are
+       tracked, and the configs glob simply matches nothing there. -->
   <PropertyGroup>
     <BundledAssetsDir>$(MSBuildThisFileDirectory)..\..\assets\</BundledAssetsDir>
-    <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(BundledAssetsDir)configs')">$(BundledAssetsDir)</PythonAssetsDir>
+    <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(BundledAssetsDir)data')">$(BundledAssetsDir)</PythonAssetsDir>
     <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\NeoXtractor-main\configs')">$(MSBuildThisFileDirectory)..\..\..\NeoXtractor-main\</PythonAssetsDir>
     <PythonAssetsDir Condition="'$(PythonAssetsDir)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\configs')">$(MSBuildThisFileDirectory)..\..\..\</PythonAssetsDir>
   </PropertyGroup>
