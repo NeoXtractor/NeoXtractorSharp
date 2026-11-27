@@ -25,7 +25,7 @@ public sealed class PreviewPanel : UserControl
     };
     private readonly Grid _viewerHost = new();
     private readonly List<ViewerBase> _viewers;
-    private NpkEntry? _currentEntry;
+    private ArchiveEntry? _currentEntry;
     private ViewerBase? _currentViewer;
     private IArchiveReader? _archive;
     private bool _updatingSelector;
@@ -98,7 +98,7 @@ public sealed class PreviewPanel : UserControl
         }
     }
 
-    public NpkEntry? CurrentEntry => _currentEntry;
+    public ArchiveEntry? CurrentEntry => _currentEntry;
 
     public void SetControlBarVisible(bool visible)
     {
@@ -125,7 +125,7 @@ public sealed class PreviewPanel : UserControl
         SetControlBarVisible(false);
     }
 
-    public void SetFile(NpkEntry entry)
+    public void SetFile(ArchiveEntry entry)
     {
         if (!BeginEntry(entry, out var index))
         {
@@ -134,7 +134,7 @@ public sealed class PreviewPanel : UserControl
         SelectViewer(_viewers[index]);
     }
 
-    public Task SetFileAsync(NpkEntry entry) =>
+    public Task SetFileAsync(ArchiveEntry entry) =>
         BeginEntry(entry, out var index) ? ShowViewerAsync(_viewers[index]) : Task.CompletedTask;
 
     public void SelectViewer(ViewerBase viewer) => _ = ShowViewerAsync(viewer);
@@ -148,14 +148,14 @@ public sealed class PreviewPanel : UserControl
         }
     }
 
-    private bool BeginEntry(NpkEntry entry, out int index)
+    private bool BeginEntry(ArchiveEntry entry, out int index)
     {
         Clear();
         _currentEntry = entry;
         _status.Text = $"Signature: 0x{entry.FileSignature:x} | Size: {NpkUtil.FormatBytes(entry.FileOriginalLength)}";
         SetControlBarVisible(true);
 
-        var isText = entry.DataFlags.HasFlag(NpkEntryDataFlags.Text);
+        var isText = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Text);
         index = ViewerRegistry.FindBestViewerIndex(_viewers, entry.Extension, isText);
         if (index >= 0)
         {

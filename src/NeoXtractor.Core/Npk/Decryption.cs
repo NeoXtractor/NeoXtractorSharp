@@ -8,11 +8,12 @@ namespace NeoXtractor.Core.Npk;
 public static class Decryption
 {
     /// <summary>Decrypts entry data based on its encryption type (decrypt_entry).</summary>
-    public static byte[] DecryptEntry(NpkEntry entry, uint? key = null)
+    public static byte[] DecryptEntry(byte[] payload, DecryptionType encryption,
+        uint storedLength, uint originalLength, uint crc, uint? key = null)
     {
-        var data = (byte[])entry.Data.Clone();
+        var data = (byte[])payload.Clone();
 
-        switch (entry.EncryptFlag.Value)
+        switch (encryption.Value)
         {
             case DecryptionType.BasicXor:
             {
@@ -21,11 +22,10 @@ public static class Decryption
                     Log.Error(
                         "Decryption key is not set for file using 'BASIC XOR' decryption, " +
                         "did you use the correct config?");
-                    entry.DataFlags |= NpkEntryDataFlags.Encrypted;
-                    return entry.Data;
+                    return payload;
                 }
 
-                var size = (int)Math.Min(entry.FileLength, 0x80);
+                var size = (int)Math.Min(storedLength, 0x80);
 
                 Span<byte> keyArray = stackalloc byte[0x100];
                 for (var x = 0; x < 0x100; x++)
@@ -42,15 +42,15 @@ public static class Decryption
 
             case DecryptionType.AdvancedXor:
             {
-                var b = entry.Crc ^ entry.FileOriginalLength;
+                var b = crc ^ originalLength;
 
                 long start = 0;
-                long size = entry.FileLength;
+                long size = storedLength;
 
                 if (size > 0x80)
                 {
-                    start = (entry.Crc >> 1) % (size - 0x80);
-                    size = 2 * entry.FileOriginalLength % 0x60 + 0x20;
+                    start = (crc >> 1) % (size - 0x80);
+                    size = 2 * originalLength % 0x60 + 0x20;
                 }
 
                 Span<byte> keyArray = stackalloc byte[0x81];
@@ -68,20 +68,20 @@ public static class Decryption
 
             case DecryptionType.IncrementalXor:
             {
-                var v3 = entry.FileOriginalLength;
-                var v4 = entry.Crc;
+                var v3 = originalLength;
+                var v4 = crc;
 
                 var crcKey = (byte)((v3 ^ v4) & 0xFF);
                 long offset = 0;
                 long length;
 
-                if (entry.FileLength <= 0x80)
+                if (storedLength <= 0x80)
                 {
-                    length = entry.FileLength;
+                    length = storedLength;
                 }
                 else
                 {
-                    offset = (v3 >> 1) % (entry.FileLength - 0x80);
+                    offset = (v3 >> 1) % (storedLength - 0x80);
                     length = ((v4 << 1) & 0xFFFFFFFF) % 0x60 + 0x20;
                 }
 

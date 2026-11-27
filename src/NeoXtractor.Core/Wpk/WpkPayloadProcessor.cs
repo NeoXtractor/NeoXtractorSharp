@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
 
@@ -223,10 +224,10 @@ public sealed class WpkPayloadProcessor
             }
         }
 
-        var flags = NpkEntryDataFlags.None;
+        var flags = ArchiveEntryDataFlags.None;
         if (!Detection.IsBinary(data))
         {
-            flags |= NpkEntryDataFlags.Text;
+            flags |= ArchiveEntryDataFlags.Text;
         }
         var ext = Detection.GetExt(data, flags);
         if (ext != "dat")
@@ -289,7 +290,7 @@ public sealed class WpkPayloadProcessor
     }
 
     /// <summary>Continuously strip simple wrappers and unpack nested payloads.</summary>
-    public void UnwrapNestedPayloads(NpkEntry entry, string context)
+    public void UnwrapNestedPayloads(ArchiveEntry entry, string context)
     {
         var seenSignatures = new HashSet<string>();
         const int maxLayers = 32;
@@ -307,7 +308,6 @@ public sealed class WpkPayloadProcessor
             if (!stripped.AsSpan().SequenceEqual(entry.Data))
             {
                 entry.Data = stripped;
-                entry.NoneHeaderStripped = true;
                 entry.UnwrapLayers.Add("NONE");
                 continue;
             }
@@ -316,7 +316,6 @@ public sealed class WpkPayloadProcessor
             if (didStripEnon)
             {
                 entry.Data = enonStripped;
-                entry.EnonHeaderStripped = true;
                 entry.UnwrapLayers.Add("ENON");
                 continue;
             }
@@ -325,7 +324,6 @@ public sealed class WpkPayloadProcessor
             if (didDtsz)
             {
                 entry.Data = dtszData;
-                entry.DtszUnpacked = true;
                 entry.UnwrapLayers.Add("DTSZ");
                 continue;
             }
@@ -334,7 +332,6 @@ public sealed class WpkPayloadProcessor
             if (didCobl)
             {
                 entry.Data = coblData;
-                entry.CoblUnpacked = true;
                 entry.UnwrapLayers.Add("COBL");
                 continue;
             }
@@ -359,7 +356,7 @@ public sealed class WpkPayloadProcessor
                 }
             }
 
-            if (Decompression.CheckRotor(entry))
+            if (Decompression.CheckRotor(entry.Data))
             {
                 byte[] unpacked;
                 try
@@ -371,15 +368,15 @@ public sealed class WpkPayloadProcessor
                     Decompression.LogRotorFailure(context, exc);
                     break;
                 }
-                entry.DataFlags |= NpkEntryDataFlags.RotorPacked;
+                entry.DataFlags |= ArchiveEntryDataFlags.RotorPacked;
                 entry.Data = unpacked;
                 entry.UnwrapLayers.Add("ROTOR");
                 continue;
             }
 
-            if (Decompression.CheckNxs3(entry))
+            if (Decompression.CheckNxs3(entry.Data))
             {
-                entry.DataFlags |= NpkEntryDataFlags.Nxs3Packed;
+                entry.DataFlags |= ArchiveEntryDataFlags.Nxs3Packed;
                 entry.Data = Decompression.UnpackNxs3(entry.Data);
                 entry.UnwrapLayers.Add("NXS3");
                 continue;

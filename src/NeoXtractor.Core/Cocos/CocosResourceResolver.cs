@@ -5,10 +5,6 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Images;
-using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Npk;
-using NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Core.Cocos;
 
@@ -38,12 +34,9 @@ public sealed partial class CocosResourceResolver
     private readonly Func<byte[], ImageData?>? _decodePng;
     private readonly string? _sourcePath;
     private readonly Dictionary<string, int> _fileCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<ulong, ImageData?> _imageCache = [];
-    private readonly Dictionary<(ulong Signature, string Name), ImageData?> _spriteCache = [];
-    private readonly Dictionary<ulong, Dictionary<string, object?>?> _plistCache = [];
-    private Dictionary<uint, string>? _thyKeys;
-    private Dictionary<string, int>? _md5Index;
-    private bool _hashLookupInitialized;
+    private readonly Dictionary<int, ImageData?> _imageCache = [];
+    private readonly Dictionary<(int Row, string Name), ImageData?> _spriteCache = [];
+    private readonly Dictionary<int, Dictionary<string, object?>?> _plistCache = [];
 
     public CocosResourceResolver(
         IArchiveReader? archive,
@@ -94,7 +87,7 @@ public sealed partial class CocosResourceResolver
         return Load(path);
     }
 
-    /// <summary>load: find the entry by name and decode it, caching by signature.</summary>
+    /// <summary>load: find the entry by name and decode it, caching by archive row.</summary>
     public CocosTexture? Load(string relativePath)
     {
         if (_archive is null || string.IsNullOrEmpty(relativePath))
@@ -108,31 +101,23 @@ public sealed partial class CocosResourceResolver
             return null;
         }
 
-        ulong signature = _archive.GetEntryInfo(index).Signature;
-        if (_imageCache.TryGetValue(signature, out ImageData? cached))
+        if (_imageCache.TryGetValue(index, out ImageData? cached))
         {
-            return cached is null ? null : new CocosTexture($"entry:{signature:x}", cached);
+            return cached is null ? null : new CocosTexture($"entry:{index}", cached);
         }
 
         ImageData? image = null;
         try
         {
-            bool wasLoaded = _archive.IsEntryLoaded(index) && _archive.HasEntryData(index);
-            NpkEntry entry = _archive.LoadEntry(index);
-            image = Decode(entry);
-            if (!wasLoaded)
-            {
-                // The decoded image is cached, so the raw payload can go away.
-                _archive.ReleaseEntryData(index);
-            }
+            image = Decode(ReadDependency(_archive, index));
         }
         catch (Exception)
         {
             image = null;
         }
 
-        _imageCache[signature] = image;
-        return image is null ? null : new CocosTexture($"entry:{signature:x}", image);
+        _imageCache[index] = image;
+        return image is null ? null : new CocosTexture($"entry:{index}", image);
     }
 
     /// <summary>load_sprite_frame: crop one frame out of a .plist texture atlas.</summary>
@@ -149,16 +134,15 @@ public sealed partial class CocosResourceResolver
             return null;
         }
 
-        ulong signature = _archive.GetEntryInfo(index).Signature;
-        var cacheKey = (signature, spriteName);
+        var cacheKey = (index, spriteName);
         if (_spriteCache.TryGetValue(cacheKey, out ImageData? cached))
         {
-            return cached is null ? null : new CocosTexture($"sprite:{signature:x}:{spriteName}", cached);
+            return cached is null ? null : new CocosTexture($"sprite:{index}:{spriteName}", cached);
         }
 
         ImageData? sprite = ExtractSpriteFrame(plistRelativePath, index, spriteName);
         _spriteCache[cacheKey] = sprite;
-        return sprite is null ? null : new CocosTexture($"sprite:{signature:x}:{spriteName}", sprite);
+        return sprite is null ? null : new CocosTexture($"sprite:{index}:{spriteName}", sprite);
     }
 
     public void Clear()
@@ -256,8 +240,7 @@ public sealed partial class CocosResourceResolver
             return null;
         }
 
-        ulong signature = _archive.GetEntryInfo(index).Signature;
-        if (_plistCache.TryGetValue(signature, out Dictionary<string, object?>? cached))
+        if (_plistCache.TryGetValue(index, out Dictionary<string, object?>? cached))
         {
             return cached;
         }
@@ -265,7 +248,7 @@ public sealed partial class CocosResourceResolver
         Dictionary<string, object?>? parsed = null;
         try
         {
-            NpkEntry entry = _archive.LoadEntry(index);
+            ArchiveEntry entry = ReadDependency(_archive, index);
             using var stream = new MemoryStream(entry.Data);
             XDocument document = XDocument.Load(stream);
             XElement? plist = document.Root;
@@ -280,11 +263,14 @@ public sealed partial class CocosResourceResolver
             parsed = null;
         }
 
-        _plistCache[signature] = parsed;
+        _plistCache[index] = parsed;
         return parsed;
     }
 
-    private ImageData? Decode(NpkEntry entry)
+    private static ArchiveEntry ReadDependency(IArchiveReader archive, int index) =>
+        archive.FindEntryById(index) is { DataReleased: false } cached ? cached : archive.DecodeEntry(index);
+
+    private ImageData? Decode(ArchiveEntry entry)
     {
         byte[] data = entry.Data;
         if (data.Length == 0)
@@ -376,14 +362,9 @@ public sealed partial class CocosResourceResolver
         return result;
     }
 
-    /// <summary>
-    /// Fallback for entries the path tables left unnamed: hash the referenced vfs
-    /// path ourselves (xxh32 seed 163), turn the hash into the entry md5 with the
-    /// package .thy/.thh tables, and finally match the md5 against the IDX rows.
-    /// </summary>
     private int ResolveByHash(string relativePath)
     {
-        if (!TryPrepareHashLookup())
+        if (_archive is null)
         {
             return -1;
         }
@@ -403,10 +384,8 @@ public sealed partial class CocosResourceResolver
         {
             foreach (string candidate in HashCandidates(candidateBase, extension))
             {
-                uint key = PathMapping.Resolve((_archive as IdxWpkFile)?.GameId)?.HashPath(candidate) ?? 0;
-                if (_thyKeys!.TryGetValue(key, out string? md5) &&
-                    md5 is not null &&
-                    _md5Index!.TryGetValue(md5, out int index))
+                var index = _archive.FindEntryByPathHash(candidate);
+                if (index >= 0)
                 {
                     return index;
                 }
@@ -464,64 +443,6 @@ public sealed partial class CocosResourceResolver
     {
         int slash = path.IndexOf('/');
         return slash >= 0 ? path[(slash + 1)..] : path;
-    }
-
-    private bool TryPrepareHashLookup()
-    {
-        if (_hashLookupInitialized)
-        {
-            return _thyKeys is not null && _md5Index is not null;
-        }
-
-        _hashLookupInitialized = true;
-        if (_archive is not IdxWpkFile reader || string.IsNullOrEmpty(reader.IdxPath))
-        {
-            return false;
-        }
-        var support = PathMapping.Resolve((_archive as IdxWpkFile)?.GameId);
-        if (support is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            var keys = new Dictionary<uint, string>();
-            foreach (string thyPath in support.ThyCandidates(reader.IdxPath))
-            {
-                foreach (var (key, md5) in support.LoadThyKeys(thyPath))
-                {
-                    keys[key] = md5;
-                }
-            }
-            if (keys.Count == 0)
-            {
-                return false;
-            }
-
-            var byMd5 = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            for (int index = 0; index < reader.Indices.Count; index++)
-            {
-                string md5 = reader.Indices[index].RawHashHex;
-                if (!string.IsNullOrEmpty(md5))
-                {
-                    byMd5.TryAdd(md5, index);
-                }
-            }
-            if (byMd5.Count == 0)
-            {
-                return false;
-            }
-
-            _thyKeys = keys;
-            _md5Index = byMd5;
-            Log.Debug($"Cocos: hash lookup ready, {keys.Count} .thy keys, {byMd5.Count} md5 rows");
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
     }
 
     private static string StripExtension(string path)

@@ -12,9 +12,10 @@ public sealed class IdentityVPathMapping : IGameMappingSupport
     public int RestorePaths(IdxWpkFile archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null) =>
         PathRestorer.RestoreArchivePaths(archive, thyPaths, pathIndexPath);
 
-    public IReadOnlyList<string> ThyCandidates(string idxPath) => PathRestorer.ThyCandidates(idxPath);
+    public IReadOnlyList<string> FindNameTables(string idxPath, bool requireItemTable) =>
+        IdentityVHashTablePaths.FindForArchive(idxPath, requireCompanion: requireItemTable);
 
-    public IReadOnlyDictionary<uint, string> LoadThyKeys(string thyPath) => VfsHashTable.ReadKeys(thyPath);
+    public IReadOnlyDictionary<uint, string> ReadNameTableKeys(string path) => VfsHashTable.ReadKeys(path);
 
     public uint HashPath(string path) => HashVfsPath(path);
 

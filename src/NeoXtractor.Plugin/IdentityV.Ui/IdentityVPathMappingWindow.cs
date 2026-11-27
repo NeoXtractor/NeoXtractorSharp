@@ -282,7 +282,7 @@ public sealed class IdentityVPathMappingWindow : Window
         var thyPaths = SelectedThyPaths();
         if (thyPaths.Count == 0)
         {
-            thyPaths = _mapping?.ThyCandidates(_idxPath ?? string.Empty).ToList() ?? [];
+            thyPaths = _mapping?.FindNameTables(_idxPath ?? string.Empty, requireItemTable: true).ToList() ?? [];
         }
         if (thyPaths.Count == 0)
         {
@@ -329,9 +329,9 @@ public sealed class IdentityVPathMappingWindow : Window
 
         // Re-running with the same tables renames nothing, because the rows
         // already carry those paths. Report that separately from a real miss.
-        var alreadyNamed = _archive.Indices.Count(
+        var alreadyNamed = Enumerable.Range(0, _archive.FileCount).Select(_archive.GetEntryInfo).Count(
             record => !string.IsNullOrEmpty(record.Filename)
-                      && record.Filename != record.RawHashHex);
+                      && record.Filename != record.IndexHash);
         _status.Text = _restored > 0
             ? $"Restored {_restored}/{_archive.FileCount} entry paths from {thyPaths.Count} name table(s)."
             : alreadyNamed > 0

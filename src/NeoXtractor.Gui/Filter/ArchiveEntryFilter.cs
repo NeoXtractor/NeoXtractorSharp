@@ -1,11 +1,12 @@
 using System.Text;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Models;
 
 namespace NeoXtractor.Gui.Filter;
 
-/// <summary>Visibility rules for NPK entries (gui/npk_entry_filter.py).</summary>
-public sealed class NpkEntryFilter
+/// <summary>Visibility rules for archive entries.</summary>
+public sealed class ArchiveEntryFilter
 {
     public string FilterString { get; set; } = string.Empty;
 
@@ -19,7 +20,7 @@ public sealed class NpkEntryFilter
 
     public bool MeshBipedHead { get; set; }
 
-    internal bool RequiresBipedHead => FilterType == NpkEntryFileCategories.Mesh && MeshBipedHead;
+    internal bool RequiresBipedHead => FilterType == ArchiveEntryCategories.Mesh && MeshBipedHead;
 
     public bool IsVisible(EntryRow row) =>
         MatchesMetadata(row) && (!RequiresBipedHead ||
@@ -31,7 +32,7 @@ public sealed class NpkEntryFilter
     private bool MatchesMetadata(EntryRow row)
     {
         var entry = row.Entry;
-        var isSlot = entry?.IsSlotFile ?? false;
+        var isSlot = entry?.IsLooseFile ?? false;
 
         if (isSlot)
         {
@@ -49,7 +50,7 @@ public sealed class NpkEntryFilter
 
             if (IncludeText != IncludeBinary)
             {
-                var isText = entry is not null && entry.DataFlags.HasFlag(NpkEntryDataFlags.Text);
+                var isText = entry is not null && entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Text);
                 if ((IncludeText && !isText) || (IncludeBinary && isText))
                 {
                     return false;
@@ -70,7 +71,7 @@ public sealed class NpkEntryFilter
         }
 
         var category = entry?.Category;
-        if (category is null || category == NpkEntryFileCategories.Other)
+        if (category is null || category == ArchiveEntryCategories.Other)
         {
             var extension = Path.GetExtension(row.DisplayName).TrimStart('.');
             category = Detection.GetFileCategory(extension);

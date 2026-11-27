@@ -1,5 +1,6 @@
 using System.Xml;
 using System.Xml.Linq;
+using NeoXtractor.Core.Archives;
 
 namespace NeoXtractor.Core.Formats;
 
@@ -21,9 +22,9 @@ public abstract class FormatProcessor
     public abstract string Name { get; }
     public virtual int Priority => 100;
 
-    public abstract bool Probe(byte[] data, Npk.NpkEntry? entry);
+    public abstract bool Probe(byte[] data, ArchiveEntry? entry);
 
-    public abstract FormatDecodeResult? Decode(byte[] data, Npk.NpkEntry? entry);
+    public abstract FormatDecodeResult? Decode(byte[] data, ArchiveEntry? entry);
 }
 
 /// <summary>
@@ -112,7 +113,7 @@ public static class FormatRegistry
         return ranked.OrderBy(item => item.Priority).Select(item => item.Processor).ToArray();
     }
 
-    public static FormatDecodeResult? TryProcessData(byte[] data, Npk.NpkEntry? entry)
+    public static FormatDecodeResult? TryProcessData(byte[] data, ArchiveEntry? entry)
     {
         foreach (var processor in GetAllProcessors())
         {
@@ -144,7 +145,7 @@ public static class FormatRegistry
     }
 
     /// <summary>Applies matching processors to an entry in-place (process_entry_with_processors).</summary>
-    public static bool ProcessEntryWithProcessors(Npk.NpkEntry entry)
+    public static bool ProcessEntryWithProcessors(ArchiveEntry entry)
     {
         var result = TryProcessData(entry.Data, entry);
         if (result is null)
@@ -163,7 +164,7 @@ public static class FormatRegistry
         }
         if (result.IsText)
         {
-            entry.DataFlags |= Npk.NpkEntryDataFlags.Text;
+            entry.DataFlags |= ArchiveEntryDataFlags.Text;
         }
         return true;
     }
@@ -177,10 +178,10 @@ public sealed class NeoXBxmlProcessor : FormatProcessor
     public override string Name => "BXML";
     public override int Priority => 10;
 
-    public override bool Probe(byte[] data, Npk.NpkEntry? entry) =>
+    public override bool Probe(byte[] data, ArchiveEntry? entry) =>
         data.Length >= 4 && data.AsSpan(0, 4).SequenceEqual(BxmlMagic);
 
-    public override FormatDecodeResult? Decode(byte[] data, Npk.NpkEntry? entry)
+    public override FormatDecodeResult? Decode(byte[] data, ArchiveEntry? entry)
     {
         var xmlText = ParseBxmlBytes(data);
         return new FormatDecodeResult

@@ -35,11 +35,20 @@ public sealed class NpkFile : IArchiveReader
 
     public NpkReadOptions Options { get; }
 
-    public List<NpkIndex> Indices { get; } = [];
+    private readonly List<IndexRecord> _indices = [];
+    private readonly Dictionary<int, ArchiveEntry> _entries = [];
 
-    IReadOnlyList<NpkIndex> IArchiveReader.Indices => Indices;
+    private sealed class IndexRecord : ArchiveIndexRecord
+    {
+        public uint Crc { get; set; }
+        public CompressionType ZipFlag { get; set; }
+        public DecryptionType EncryptFlag { get; set; }
 
-    public Dictionary<int, NpkEntry> Entries { get; } = [];
+        protected override string Compression => ZipFlag.ToString();
+        protected override string Encryption => EncryptFlag.ToString();
+    }
+
+    public ArchiveEntryInfo GetEntryInfo(int index) => _indices[index].GetInfo();
 
     public string FilePath { get; }
 
@@ -195,7 +204,7 @@ public sealed class NpkFile : IArchiveReader
 
     private void ReadIndices()
     {
-        Indices.Clear();
+        _indices.Clear();
 
         _stream.Seek(IndexOffset, SeekOrigin.Begin);
         if (Var1 == 1)
@@ -223,7 +232,7 @@ public sealed class NpkFile : IArchiveReader
         using var buf = new MemoryStream(indexData);
         for (var i = 0; i < FileCount; i++)
         {
-            var index = new NpkIndex();
+            var index = new IndexRecord();
 
             if (InfoSize == 28)
             {
@@ -239,7 +248,7 @@ public sealed class NpkFile : IArchiveReader
             index.FileOffset = BinaryReaderEx.ReadUInt32(buf);
             index.FileLength = BinaryReaderEx.ReadUInt32(buf);
             index.FileOriginalLength = BinaryReaderEx.ReadUInt32(buf);
-            index.Zcrc = BinaryReaderEx.ReadUInt32(buf);
+            BinaryReaderEx.ReadUInt32(buf); // compressed CRC
             index.Crc = BinaryReaderEx.ReadUInt32(buf);
 
             var zipFlag = BinaryReaderEx.ReadUInt16(buf);
@@ -259,16 +268,16 @@ public sealed class NpkFile : IArchiveReader
             index.EncryptFlag = new DecryptionType(encryptFlag);
 
             // Store file structure name if available
-            index.FileStructure = _nxfnFiles is not null && i < _nxfnFiles.Length ? _nxfnFiles[i] : null;
+            var fileStructure = _nxfnFiles is not null && i < _nxfnFiles.Length ? _nxfnFiles[i] : null;
 
-            Log.Debug($"Index {i}: {index}");
+            Log.Debug($"Index {i}: {index.GetInfo()}");
 
             // Generate a filename
-            if (index.FileStructure is not null)
+            if (fileStructure is not null)
             {
                 try
                 {
-                    index.Filename = System.Text.Encoding.UTF8.GetString(index.FileStructure);
+                    index.Filename = System.Text.Encoding.UTF8.GetString(fileStructure);
                 }
                 catch (DecoderFallbackException)
                 {
@@ -280,29 +289,29 @@ public sealed class NpkFile : IArchiveReader
                 index.Filename = $"0x{index.FileSignature:x}";
             }
 
-            Indices.Add(index);
+            _indices.Add(index);
         }
     }
 
-    public bool IsEntryLoaded(int index) => Entries.ContainsKey(index);
+    public bool IsEntryLoaded(int index) => _entries.ContainsKey(index);
 
     public bool HasEntryData(int index) =>
-        Entries.TryGetValue(index, out var entry) && !entry.DataReleased;
+        _entries.TryGetValue(index, out var entry) && !entry.DataReleased;
 
     public void ReleaseEntryData(int index)
     {
-        if (Entries.TryGetValue(index, out var entry))
+        if (_entries.TryGetValue(index, out var entry))
         {
             entry.ReleaseData();
         }
     }
 
-    public NpkEntry? FindEntryByName(string path)
+    public ArchiveEntry? FindEntryByName(string path)
     {
         path = path.Replace("/", "\\").Split('.', 2)[0];
-        for (var ind = 0; ind < Entries.Count; ind++)
+        for (var ind = 0; ind < _entries.Count; ind++)
         {
-            if (Entries.TryGetValue(ind, out var entry) && entry.Basename.Contains(path))
+            if (_entries.TryGetValue(ind, out var entry) && entry.Basename.Contains(path))
             {
                 return entry;
             }
@@ -310,18 +319,18 @@ public sealed class NpkFile : IArchiveReader
         return null;
     }
 
-    public NpkEntry? FindEntryById(int index)
+    public ArchiveEntry? FindEntryById(int index)
     {
-        if (index >= 0 && index < Indices.Count && Entries.TryGetValue(index, out var entry))
+        if (index >= 0 && index < _indices.Count && _entries.TryGetValue(index, out var entry))
         {
             return entry;
         }
 
-        if (index < 0 || index >= Indices.Count)
+        if (index < 0 || index >= _indices.Count)
         {
-            var failed = new NpkEntry();
+            var failed = new ArchiveEntry();
             Log.Critical($"Entry index out of range: {index}");
-            failed.DataFlags |= NpkEntryDataFlags.Error;
+            failed.DataFlags |= ArchiveEntryDataFlags.Error;
             return failed;
         }
 
@@ -337,7 +346,7 @@ public sealed class NpkFile : IArchiveReader
     /// <summary>
     /// Loads an entry into the entry cache using the archive's own stream.
     /// </summary>
-    public NpkEntry LoadEntry(int index)
+    public ArchiveEntry LoadEntry(int index)
     {
         var entry = DecodeEntry(index);
         PublishEntry(index, entry);
@@ -347,7 +356,7 @@ public sealed class NpkFile : IArchiveReader
     /// <summary>
     /// Loads an entry into the entry cache (load_entry).
     /// </summary>
-    public NpkEntry LoadEntry(int index, Stream stream)
+    public ArchiveEntry LoadEntry(int index, Stream stream)
     {
         var entry = DecodeEntry(index, (offset, buffer) =>
         {
@@ -361,12 +370,12 @@ public sealed class NpkFile : IArchiveReader
     /// <summary>
     /// Decodes an entry from the archive stream without caching it.
     /// </summary>
-    public NpkEntry DecodeEntry(int index) => DecodeEntry(index, ReadPayloadAt);
+    public ArchiveEntry DecodeEntry(int index) => DecodeEntry(index, ReadPayloadAt);
 
     /// <summary>Publishes a decoded entry into the entry cache.</summary>
-    public void PublishEntry(int index, NpkEntry entry) => Entries[index] = entry;
+    public void PublishEntry(int index, ArchiveEntry entry) => _entries[index] = entry;
 
-    private NpkEntry DecodeEntry(int index, Action<long, byte[]> readPayload)
+    private ArchiveEntry DecodeEntry(int index, Action<long, byte[]> readPayload)
     {
         if (CanDecodeConcurrently)
         {
@@ -379,23 +388,11 @@ public sealed class NpkFile : IArchiveReader
         }
     }
 
-    private NpkEntry DecodeEntryCore(int index, Action<long, byte[]> readPayload)
+    private ArchiveEntry DecodeEntryCore(int index, Action<long, byte[]> readPayload)
     {
-        var entry = new NpkEntry();
-        var idx = Indices[index];
-
-        entry.FileSignature = idx.FileSignature;
-        entry.FileOffset = idx.FileOffset;
-        entry.FileLength = idx.FileLength;
-        entry.FileOriginalLength = idx.FileOriginalLength;
-        entry.Zcrc = idx.Zcrc;
-        entry.Crc = idx.Crc;
-        entry.ZipFlag = idx.ZipFlag;
-        entry.EncryptFlag = idx.EncryptFlag;
-        entry.FileStructure = idx.FileStructure;
-        entry.Filename = idx.Filename;
-
-        LoadEntryData(entry, readPayload);
+        var record = _indices[index];
+        var entry = new ArchiveEntry(record);
+        LoadEntryData(entry, record, readPayload);
 
         // Update filename with extension.
         // For NXFN-backed names, keep an existing extension, otherwise append the detected one.
@@ -405,7 +402,7 @@ public sealed class NpkFile : IArchiveReader
             entry.Filename = $"{entry.Filename}.{entry.Extension}";
         }
 
-        entry.State = NpkEntryState.Cached;
+        entry.State = ArchiveEntryState.Cached;
         return entry;
     }
 
@@ -426,7 +423,7 @@ public sealed class NpkFile : IArchiveReader
         }
     }
 
-    private void LoadEntryData(NpkEntry entry, Action<long, byte[]> readPayload)
+    private void LoadEntryData(ArchiveEntry entry, IndexRecord record, Action<long, byte[]> readPayload)
     {
         entry.Data = new byte[entry.FileLength];
         readPayload(entry.FileOffset, entry.Data);
@@ -436,9 +433,16 @@ public sealed class NpkFile : IArchiveReader
             entry.Data = _keyGenerator.Decrypt(entry.Data);
         }
 
-        if (entry.EncryptFlag.Value != DecryptionType.None)
+        if (record.EncryptFlag.Value != DecryptionType.None)
         {
-            entry.Data = Decryption.DecryptEntry(entry, Options.DecryptionKey);
+            var key = Options.DecryptionKey;
+            if (record.EncryptFlag.Value == DecryptionType.BasicXor && key is null)
+            {
+                entry.DataFlags |= ArchiveEntryDataFlags.Encrypted;
+            }
+
+            entry.Data = Decryption.DecryptEntry(entry.Data, record.EncryptFlag,
+                record.FileLength, record.FileOriginalLength, record.Crc, key);
         }
 
         // entry.zip_flag == CompressionType.NONE and self.hash_mode == 3:
@@ -449,13 +453,13 @@ public sealed class NpkFile : IArchiveReader
         {
             try
             {
-                if (entry.ZipFlag.Value == CompressionType.None)
+                if (record.ZipFlag.Value == CompressionType.None)
                 {
                     entry.Data = _arcKey.Decrypt(entry.Data);
                 }
-                else if (entry.ZipFlag.Value == CompressionType.Lz4)
+                else if (record.ZipFlag.Value == CompressionType.Lz4)
                 {
-                    entry.Data = Decompression.DecompressEntry(entry);
+                    entry.Data = Decompression.DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
                 }
             }
             catch
@@ -464,23 +468,23 @@ public sealed class NpkFile : IArchiveReader
             }
         }
 
-        if (entry.ZipFlag.Value != CompressionType.None && triedAndFailed)
+        if (record.ZipFlag.Value != CompressionType.None && triedAndFailed)
         {
             try
             {
-                entry.Data = Decompression.DecompressEntry(entry);
+                entry.Data = Decompression.DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
             }
             catch
             {
-                if (entry.EncryptFlag.Value == DecryptionType.BasicXor)
+                if (record.EncryptFlag.Value == DecryptionType.BasicXor)
                 {
                     Log.Error("Error decompressing the file, did you choose the correct key for this NPK?");
-                    entry.DataFlags |= NpkEntryDataFlags.Encrypted;
+                    entry.DataFlags |= ArchiveEntryDataFlags.Encrypted;
                 }
                 else
                 {
-                    Log.Critical($"Error decompressing the file using {entry.ZipFlag} compression, open a GitHub issue");
-                    entry.DataFlags |= NpkEntryDataFlags.Error;
+                    Log.Critical($"Error decompressing the file using {record.ZipFlag} compression, open a GitHub issue");
+                    entry.DataFlags |= ArchiveEntryDataFlags.Error;
                 }
                 return;
             }
@@ -526,7 +530,7 @@ public sealed class NpkFile : IArchiveReader
                 }
             }
 
-            if (Decompression.CheckRotor(entry))
+            if (Decompression.CheckRotor(entry.Data))
             {
                 byte[] unpacked;
                 try
@@ -541,15 +545,15 @@ public sealed class NpkFile : IArchiveReader
                     break;
                 }
 
-                entry.DataFlags |= NpkEntryDataFlags.RotorPacked;
+                entry.DataFlags |= ArchiveEntryDataFlags.RotorPacked;
                 entry.Data = unpacked;
                 entry.UnwrapLayers.Add("ROTOR");
                 continue;
             }
 
-            if (Decompression.CheckNxs3(entry))
+            if (Decompression.CheckNxs3(entry.Data))
             {
-                entry.DataFlags |= NpkEntryDataFlags.Nxs3Packed;
+                entry.DataFlags |= ArchiveEntryDataFlags.Nxs3Packed;
                 entry.Data = Decompression.UnpackNxs3(entry.Data);
                 entry.UnwrapLayers.Add("NXS3");
                 continue;
@@ -561,13 +565,13 @@ public sealed class NpkFile : IArchiveReader
         var binary = Detection.IsBinary(entry.Data);
         if (!binary)
         {
-            entry.DataFlags |= NpkEntryDataFlags.Text;
+            entry.DataFlags |= ArchiveEntryDataFlags.Text;
         }
 
         var processed = FormatRegistry.ProcessEntryWithProcessors(entry);
         if (processed && !Detection.IsBinary(entry.Data))
         {
-            entry.DataFlags |= NpkEntryDataFlags.Text;
+            entry.DataFlags |= ArchiveEntryDataFlags.Text;
         }
 
         entry.Extension = Detection.GetExt(entry.Data, entry.DataFlags);

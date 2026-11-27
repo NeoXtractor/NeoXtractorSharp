@@ -260,7 +260,7 @@ internal static class Program
                 RestorePaths = options.ContainsKey("restore-paths"),
             });
 
-            NpkEntry? entry = null;
+            ArchiveEntry? entry = null;
             if (int.TryParse(entrySpec, out var entryId))
             {
                 entry = archive.LoadEntry(entryId);
@@ -604,17 +604,15 @@ internal static class Program
 
         foreach (var item in root.GetProperty("xor").EnumerateArray())
         {
-            var entry = new NpkEntry
-            {
-                EncryptFlag = new DecryptionType(item.GetProperty("flag").GetUInt16()),
-                FileLength = item.GetProperty("file_length").GetUInt32(),
-                FileOriginalLength = item.GetProperty("file_original_length").GetUInt32(),
-                Crc = item.GetProperty("crc").GetUInt32(),
-                Data = Convert.FromHexString(item.GetProperty("input").GetString()!),
-            };
+            var flag = new DecryptionType(item.GetProperty("flag").GetUInt16());
+            var length = item.GetProperty("file_length").GetUInt32();
+            var originalLength = item.GetProperty("file_original_length").GetUInt32();
+            var crc = item.GetProperty("crc").GetUInt32();
+            var payload = Convert.FromHexString(item.GetProperty("input").GetString()!);
             var expected = item.GetProperty("output").GetString()!;
-            var actual = Convert.ToHexString(Decryption.DecryptEntry(entry, item.GetProperty("key").GetUInt32()));
-            Check($"xor.decrypt(flag={entry.EncryptFlag.Value}, len={entry.FileLength})", expected, actual);
+            var actual = Convert.ToHexString(
+                Decryption.DecryptEntry(payload, flag, length, originalLength, crc, item.GetProperty("key").GetUInt32()));
+            Check($"xor.decrypt(flag={flag.Value}, len={length})", expected, actual);
         }
 
         foreach (var item in root.GetProperty("detection").EnumerateArray())
@@ -629,7 +627,7 @@ internal static class Program
                 var textExt = item.GetProperty("text_ext").GetString();
                 var binaryExt = item.GetProperty("binary_ext").GetString();
                 var expectedExt = textExt ?? binaryExt ?? "dat";
-                var flags = textExt is not null ? NpkEntryDataFlags.Text : NpkEntryDataFlags.None;
+                var flags = textExt is not null ? ArchiveEntryDataFlags.Text : ArchiveEntryDataFlags.None;
                 Check($"detection.get_ext({name})", expectedExt, Detection.GetExt(data, flags));
             }
             Check($"detection.get_file_category({name})",

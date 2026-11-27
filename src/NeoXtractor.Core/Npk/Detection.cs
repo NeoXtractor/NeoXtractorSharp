@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 
 namespace NeoXtractor.Core.Npk;
@@ -516,17 +517,17 @@ public static partial class Detection
     /// SHA256 per call (plus a global lock and an unbounded map) without ever
     /// hitting: byte[] keys compared by reference.
     /// </summary>
-    public static string GetExt(byte[] data, NpkEntryDataFlags flags) =>
+    public static string GetExt(byte[] data, ArchiveEntryDataFlags flags) =>
         data.Length == 0 ? "empty" : GetExtUncached(data, flags);
 
-    private static string GetExtUncached(byte[] data, NpkEntryDataFlags flags)
+    private static string GetExtUncached(byte[] data, ArchiveEntryDataFlags flags)
     {
         if (LooksLikeSrt(data))
         {
             return "srt";
         }
 
-        if ((flags & NpkEntryDataFlags.Text) != 0)
+        if ((flags & ArchiveEntryDataFlags.Text) != 0)
         {
             var ext = GetTextExt(data);
             if (ext is not null)
@@ -557,18 +558,18 @@ public static partial class Detection
             case "bmp" or "gif" or "jpg" or "jpeg" or "png" or "pbm" or "pgm" or "ppm"
                 or "xbm" or "xpm" or "tga" or "ico" or "tiff" or "dds" or "pvr"
                 or "astc" or "ktx" or "ktx_low" or "cbk" or "psd":
-                return NpkEntryFileCategories.Texture;
+                return ArchiveEntryCategories.Texture;
             // 3D Models
             case "mesh":
-                return NpkEntryFileCategories.Mesh;
+                return ArchiveEntryCategories.Mesh;
             case "bnk":
-                return NpkEntryFileCategories.Bank;
+                return ArchiveEntryCategories.Bank;
             case "gim" or "mtg" or "ags" or "unknown1":
-                return NpkEntryFileCategories.Xml;
+                return ArchiveEntryCategories.Xml;
             case "csb":
-                return NpkEntryFileCategories.Csb;
+                return ArchiveEntryCategories.Csb;
             default:
-                return NpkEntryFileCategories.Other;
+                return ArchiveEntryCategories.Other;
         }
     }
 

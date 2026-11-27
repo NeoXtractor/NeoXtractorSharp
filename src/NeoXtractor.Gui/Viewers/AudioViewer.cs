@@ -4,8 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LibVLCSharp.Shared;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Gui.Viewers;
 
@@ -56,13 +56,13 @@ public sealed class AudioViewer : ViewerBase
     public override string ViewerName => "Audio Viewer";
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "wem" };
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         UnloadFile();
         ApplyPrepared(Prepare(entry));
     }
 
-    public override async Task SetFileAsync(NpkEntry entry)
+    public override async Task SetFileAsync(ArchiveEntry entry)
     {
         UnloadFile();
         var generation = _generation;
@@ -80,7 +80,7 @@ public sealed class AudioViewer : ViewerBase
         string Codec, int Channels, int SampleRate, long DurationSamples,
         string Target, int ConvertedLength, string Path, string ExportName);
 
-    private static PreparedAudio Prepare(NpkEntry entry)
+    private static PreparedAudio Prepare(ArchiveEntry entry)
     {
         var info = Wem.Probe(entry.Data);
         if (info.IsBank) throw new NotSupportedException("This file is a bank, not a single WEM stream.");

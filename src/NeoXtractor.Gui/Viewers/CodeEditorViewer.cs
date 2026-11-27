@@ -5,8 +5,8 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Theme;
 using NeoXtractor.Gui.Viewers.Syntax;
 
@@ -109,7 +109,7 @@ public sealed class CodeEditorViewer : ViewerBase
 
     public override bool AllowUnsupportedExtensions => true;
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         var text = Encoding.UTF8.GetString(entry.Data).Replace("\r\n", "\n");
         _editor.Text = text;

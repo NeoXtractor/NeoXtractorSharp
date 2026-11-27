@@ -4,7 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Viewers;
@@ -201,7 +201,7 @@ public sealed class HexViewer : ViewerBase
 
     public override bool AllowUnsupportedExtensions => true;
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         _data = entry.Data;
         _canvas.SetData(_data);

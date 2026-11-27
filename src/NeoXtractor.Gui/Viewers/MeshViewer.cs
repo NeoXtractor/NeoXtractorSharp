@@ -10,6 +10,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Mesh.Formats;
@@ -1609,7 +1610,7 @@ public sealed class MeshViewer : ViewerBase
 
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "mesh" };
 
-    public override async void SetFile(NpkEntry entry)
+    public override async void SetFile(ArchiveEntry entry)
     {
         UnloadFile();
         _entryName = Path.GetFileNameWithoutExtension(

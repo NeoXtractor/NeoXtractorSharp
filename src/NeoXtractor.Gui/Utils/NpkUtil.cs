@@ -1,6 +1,5 @@
 using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Gui.Utils;
 
@@ -33,7 +32,7 @@ public static class NpkUtil
         int index,
         IArchiveReader file,
         bool isLoaded,
-        NpkEntry? entry)
+        ArchiveEntry? entry)
     {
         if (index < 0 || index >= file.FileCount)
         {

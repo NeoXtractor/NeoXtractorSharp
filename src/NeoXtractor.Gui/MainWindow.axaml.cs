@@ -30,14 +30,14 @@ public partial class MainWindow : Window
 {
     private static readonly string[] CategoryValues =
     [
-        NpkEntryFileCategories.Mesh,
-        NpkEntryFileCategories.Texture,
-        NpkEntryFileCategories.Character,
-        NpkEntryFileCategories.Bank,
-        NpkEntryFileCategories.Skin,
-        NpkEntryFileCategories.Xml,
-        NpkEntryFileCategories.Csb,
-        NpkEntryFileCategories.Other,
+        ArchiveEntryCategories.Mesh,
+        ArchiveEntryCategories.Texture,
+        ArchiveEntryCategories.Character,
+        ArchiveEntryCategories.Bank,
+        ArchiveEntryCategories.Skin,
+        ArchiveEntryCategories.Xml,
+        ArchiveEntryCategories.Csb,
+        ArchiveEntryCategories.Other,
     ];
 
     private readonly SettingsManager _settings = null!;
@@ -45,7 +45,7 @@ public partial class MainWindow : Window
     private readonly ThemeManager _theme = null!;
     private readonly ObservableCollection<EntryRow> _visibleRows = [];
     private readonly List<EntryRow> _allRows = [];
-    private readonly NpkEntryFilter _filter = new();
+    private readonly ArchiveEntryFilter _filter = new();
     private readonly Dictionary<Type, ViewerTabWindow> _viewerWindows = [];
     private ArchiveSession? _session;
     private Task _archiveOperation = Task.CompletedTask;
@@ -69,7 +69,7 @@ public partial class MainWindow : Window
     private int _exportGeneration;
     private EntryRow? _currentRow;
     private CancellationTokenSource? _previewLoadCancellation;
-    private HashSet<NpkEntry> _bipedHeadEntries = new(ReferenceEqualityComparer.Instance);
+    private HashSet<ArchiveEntry> _bipedHeadEntries = new(ReferenceEqualityComparer.Instance);
 
     public MainWindow()
     {
@@ -124,7 +124,7 @@ public partial class MainWindow : Window
             _filter.FilterType = CategoryFilterComboBox.SelectedIndex <= 0
                 ? null
                 : CategoryFilterComboBox.SelectedItem as string;
-            BipedHeadCheckBox.IsVisible = _filter.FilterType == NpkEntryFileCategories.Mesh;
+            BipedHeadCheckBox.IsVisible = _filter.FilterType == ArchiveEntryCategories.Mesh;
             RefreshVisibleRows();
         };
         BipedHeadCheckBox.IsCheckedChanged += (_, _) =>
@@ -453,8 +453,8 @@ public partial class MainWindow : Window
         row.Entry = entry;
         row.IsLoaded = true;
         row.State = entry.State;
-        row.IsError = entry.DataFlags.HasFlag(NpkEntryDataFlags.Error);
-        row.IsEncrypted = entry.DataFlags.HasFlag(NpkEntryDataFlags.Encrypted);
+        row.IsError = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Error);
+        row.IsEncrypted = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted);
         row.DisplayName = NpkUtil.GetFilenameInConfig(_config, index, reader, true, entry);
         if (_wwiseIndex is not null && index < reader.FileCount)
         {
@@ -472,7 +472,7 @@ public partial class MainWindow : Window
     /// Payload reload for interactive paths; the read runs off the UI thread and
     /// the row is updated after it completes.
     /// </summary>
-    private async Task<NpkEntry?> EnsureRowDataAsync(EntryRow? row, CancellationToken cancellationToken = default)
+    private async Task<ArchiveEntry?> EnsureRowDataAsync(EntryRow? row, CancellationToken cancellationToken = default)
     {
         var session = _session;
         if (row?.Entry is null || session is null || IsArchiveBusy || !IsCurrentRow(row) ||
@@ -489,7 +489,7 @@ public partial class MainWindow : Window
             var (entry, hasBipedHead) = await session.RunAsync((reader, _) =>
             {
                 var decoded = reader.DecodeEntry(row.Row);
-                return (decoded, NpkEntryFilter.ContainsBipedHead(decoded.Data));
+                return (decoded, ArchiveEntryFilter.ContainsBipedHead(decoded.Data));
             }, cancellationToken);
             if (!ReferenceEquals(_session, session) || IsArchiveBusy || !IsCurrentRow(row) ||
                 cancellationToken.IsCancellationRequested)
@@ -520,7 +520,7 @@ public partial class MainWindow : Window
     private bool IsCurrentRow(EntryRow row) =>
         row.Row >= 0 && row.Row < _allRows.Count && ReferenceEquals(_allRows[row.Row], row);
 
-    private void ApplyReloadedEntry(EntryRow row, NpkEntry entry, bool hasBipedHead)
+    private void ApplyReloadedEntry(EntryRow row, ArchiveEntry entry, bool hasBipedHead)
     {
         var previous = row.Entry;
         var wasUnavailable = previous?.FormatMetadata.ContainsKey("load_error") == true;
@@ -628,9 +628,9 @@ public partial class MainWindow : Window
 
             if (_currentRow is not null && _currentRow != row)
             {
-                _currentRow.State = NpkEntryState.Cached;
+                _currentRow.State = ArchiveEntryState.Cached;
             }
-            row.State = NpkEntryState.PrimaryLoad;
+            row.State = ArchiveEntryState.PrimaryLoad;
             _currentRow = row;
             await Preview.SetFileAsync(entry);
         }
@@ -655,7 +655,7 @@ public partial class MainWindow : Window
         {
             return;
         }
-        var isText = entry.DataFlags.HasFlag(NpkEntryDataFlags.Text);
+        var isText = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Text);
         var viewer = Preview.Viewers[
             Math.Max(0, ViewerRegistry.FindBestViewerIndex(
                 Preview.Viewers, entry.Extension, isText))];
@@ -767,7 +767,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OpenEntryWithAsync(NpkEntry entry, Type viewerType, bool activate = true)
+    private async Task OpenEntryWithAsync(ArchiveEntry entry, Type viewerType, bool activate = true)
     {
         if (!_viewerWindows.TryGetValue(viewerType, out var window))
         {

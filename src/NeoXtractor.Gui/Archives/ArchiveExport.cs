@@ -6,7 +6,7 @@ using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Archives;
 
-internal readonly record struct ArchiveExportItem(int Index, NpkEntry? Entry);
+internal readonly record struct ArchiveExportItem(int Index, ArchiveEntry? Entry);
 
 internal readonly record struct ArchiveExportOptions(bool Decoded, string AudioTarget, string VideoTarget)
 {
@@ -70,7 +70,7 @@ internal static class ArchiveExport
     }
 
     private static void WriteEntry(
-        string root, int index, NpkEntry entry, ArchiveExportOptions options, CancellationToken cancellationToken)
+        string root, int index, ArchiveEntry entry, ArchiveExportOptions options, CancellationToken cancellationToken)
     {
         var relative = ExportRelativePath(entry.GetExportFilename(options.Decoded), index);
         var output = Path.Combine(root, relative);

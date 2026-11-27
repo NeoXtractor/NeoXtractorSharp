@@ -43,7 +43,7 @@ public sealed class ViewerTabWindow : Window
     /// Shows <paramref name="entry"/> in a new tab, or selects the existing tab
     /// when the same file name is already open.
     /// </summary>
-    public ViewerBase Open(NpkEntry entry, IArchiveReader? archive)
+    public ViewerBase Open(ArchiveEntry entry, IArchiveReader? archive)
     {
         var (viewer, tab, created) = CreateTab(entry, archive);
         if (!created)
@@ -67,7 +67,7 @@ public sealed class ViewerTabWindow : Window
     /// Same as <see cref="Open"/>, but the viewer loads on a background thread
     /// so the window can be shown before the payload finishes parsing.
     /// </summary>
-    public async Task<ViewerBase> OpenAsync(NpkEntry entry, IArchiveReader? archive)
+    public async Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive)
     {
         var (viewer, tab, created) = CreateTab(entry, archive);
         if (!created)
@@ -88,7 +88,7 @@ public sealed class ViewerTabWindow : Window
     }
 
     private (ViewerBase Viewer, TabItem Tab, bool Created) CreateTab(
-        NpkEntry entry, IArchiveReader? archive)
+        ArchiveEntry entry, IArchiveReader? archive)
     {
         var key = entry.Filename;
         if (_tabsByKey.TryGetValue(key, out var existing))
@@ -109,7 +109,7 @@ public sealed class ViewerTabWindow : Window
         return (viewer, tab, true);
     }
 
-    private static void ShowLoadError(TabItem tab, NpkEntry entry, Exception exception)
+    private static void ShowLoadError(TabItem tab, ArchiveEntry entry, Exception exception)
     {
         Log.Error($"Viewer failed to display {entry.Filename}: {exception.Message}");
         tab.Content = new TextBlock

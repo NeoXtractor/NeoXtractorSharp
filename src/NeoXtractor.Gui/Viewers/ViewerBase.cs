@@ -16,7 +16,7 @@ public abstract class ViewerBase : UserControl
 
     public virtual bool AllowUnsupportedExtensions => false;
 
-    public virtual void SetFile(NpkEntry entry)
+    public virtual void SetFile(ArchiveEntry entry)
     {
         throw new NotSupportedException("This viewer cannot display the file.");
     }
@@ -26,7 +26,7 @@ public abstract class ViewerBase : UserControl
     /// Viewers that parse or decode heavy payloads override this and keep the
     /// control updates on the UI thread; the default keeps the synchronous path.
     /// </summary>
-    public virtual Task SetFileAsync(NpkEntry entry)
+    public virtual Task SetFileAsync(ArchiveEntry entry)
     {
         SetFile(entry);
         return Task.CompletedTask;

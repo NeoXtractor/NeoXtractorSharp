@@ -6,7 +6,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LibVLCSharp.Avalonia;
 using LibVLCSharp.Shared;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Viewers;
@@ -146,13 +146,13 @@ public sealed class NbsViewer : ViewerBase
         return true;
     }
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         Rewind();
         ApplyPrepared(Prepare(entry));
     }
 
-    public override async Task SetFileAsync(NpkEntry entry)
+    public override async Task SetFileAsync(ArchiveEntry entry)
     {
         Rewind();
         var generation = _loadGeneration;
@@ -176,7 +176,7 @@ public sealed class NbsViewer : ViewerBase
 
     private sealed record PreparedVideo(NbsVideoData Video, byte[] Ivf, string PreviewPath);
 
-    private static PreparedVideo Prepare(NpkEntry entry)
+    private static PreparedVideo Prepare(ArchiveEntry entry)
     {
         var video = Nbs.Parse(entry.Data);
         var ivf = Nbs.ToIvf(video);

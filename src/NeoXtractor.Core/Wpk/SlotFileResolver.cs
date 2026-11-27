@@ -1,10 +1,9 @@
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Wpk;
 
 /// <summary>Resolve IDX slot_file entries against a directory on disk (core/wpk/slot_file.py).</summary>
-public sealed class SlotFileResolver
+internal sealed class SlotFileResolver
 {
     private readonly IdxWpkFile _reader;
     private readonly Dictionary<string, SlotDirectoryIndex> _dirIndexCache = [];
@@ -12,7 +11,7 @@ public sealed class SlotFileResolver
 
     public SlotFileResolver(IdxWpkFile reader) => _reader = reader;
 
-    public byte[]? ReadSlotFileData(NpkEntry entry)
+    public byte[]? ReadSlotFileData(WpkIndexRecord entry)
     {
         // Entries merged from the other (base / hot-update) IDX keep their own
         // directory, so their slot files must be resolved next to that package.
@@ -23,8 +22,8 @@ public sealed class SlotFileResolver
         }
 
         var dirIndex = GetDirIndex(slotDir);
-        var rawHashHex = !string.IsNullOrEmpty(entry.RawHashHex)
-            ? entry.RawHashHex
+        var rawHashHex = !string.IsNullOrEmpty(entry.IndexHash)
+            ? entry.IndexHash
             : entry.Filename.Split('.', 2)[0];
 
         var candidates = new List<string>();

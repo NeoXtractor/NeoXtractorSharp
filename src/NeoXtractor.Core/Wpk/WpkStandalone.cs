@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Wpk;
 
@@ -26,9 +25,9 @@ public static class WpkStandalone
 
     private readonly record struct EmbeddedHeader(ulong HashLow, ulong HashHigh, ushort Size, uint PayloadSize);
 
-    public static List<NpkIndex> ScanIndices(Stream file)
+    internal static List<WpkIndexRecord> ScanIndices(Stream file)
     {
-        var indices = new List<NpkIndex>();
+        var indices = new List<WpkIndexRecord>();
         const int overlap = WpkConstants.MinEmbeddedHeaderSize - 1;
         var buffer = new byte[ScanBlockSize + overlap];
         var buffered = 0;
@@ -89,14 +88,6 @@ public static class WpkStandalone
         return indices;
     }
 
-    public static NpkIndex BuildIndexFromEmbeddedHeader(byte[] data, int off, int nextOff, int ordinal)
-    {
-        var header = data.Length - off >= WpkConstants.MinEmbeddedHeaderSize
-            ? ParseEmbeddedHeader(data.AsSpan(off))
-            : default;
-        return BuildIndex(header, off, nextOff, ordinal);
-    }
-
     private static EmbeddedHeader ParseEmbeddedHeader(ReadOnlySpan<byte> data)
     {
         if (data.Length < WpkConstants.MinEmbeddedHeaderSize)
@@ -111,7 +102,7 @@ public static class WpkStandalone
             BinaryPrimitives.ReadUInt32LittleEndian(data[0x20..]));
     }
 
-    private static NpkIndex BuildIndex(EmbeddedHeader header, long off, long nextOff, int ordinal)
+    private static WpkIndexRecord BuildIndex(EmbeddedHeader header, long off, long nextOff, int ordinal)
     {
         if (off < 0 || off > uint.MaxValue)
         {
@@ -147,7 +138,7 @@ public static class WpkStandalone
         var hashHex = Convert.ToHexStringLower(rawHash);
         Log.Debug($"WPK scan record {ordinal}: off=0x{off:X} hdr={hdrSize} payload={payloadSize} total={totalSize} name={hashHex}");
 
-        return new NpkIndex
+        return new WpkIndexRecord
         {
             FileSignature = hashLow,
             FileOffset = (uint)off,
@@ -156,7 +147,7 @@ public static class WpkStandalone
             Filename = hashHex,
             HdrSize = hdrSize,
             PayloadSize = payloadSize,
-            RawHashHex = hashHex,
+            IndexHash = hashHex,
         };
     }
 }

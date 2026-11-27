@@ -4,8 +4,8 @@ using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Bindict;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Viewers;
@@ -39,7 +39,7 @@ public sealed class PycViewer : ViewerBase
 
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "pyc" };
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         var parser = new BindictParser();
         if (!parser.IsBindictPyc(entry.Data))

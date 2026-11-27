@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
@@ -34,12 +35,12 @@ public static class BnkMedia
     private static readonly ConditionalWeakTable<IdxWpkFile, ArchiveState> States = [];
 
     /// <summary>Wwise media shortID of a bank-media entry, if it was expanded from a bank.</summary>
-    public static uint? GetWwiseSid(NpkEntry entry) =>
+    public static uint? GetWwiseSid(ArchiveEntry entry) =>
         entry.FormatMetadata.TryGetValue(WwiseSidKey, out var value) && value is not null
             ? Convert.ToUInt32(value)
             : null;
 
-    private static bool HasWwiseSid(NpkEntry entry) => GetWwiseSid(entry) is > 0;
+    private static bool HasWwiseSid(ArchiveEntry entry) => GetWwiseSid(entry) is > 0;
 
     /// <summary>Wwise media shortID -&gt; package entry data (bank_scan re-export).</summary>
     public static List<(uint ShortId, byte[] Wem)> ExtractWemMedia(byte[] bankData) =>
@@ -159,8 +160,8 @@ public static class BnkMedia
         // entries is only a header describing the shared data. Only the first is
         // kept as a media entry, the others are pure duplicates.
         var claimedDigests = new HashSet<Digest>();
-        var newIndices = new List<NpkIndex>(snapshot.Count);
-        var newEntries = new Dictionary<int, NpkEntry>(snapshot.Count);
+        var newIndices = new List<WpkIndexRecord>(snapshot.Count);
+        var newEntries = new Dictionary<int, ArchiveEntry>(snapshot.Count);
         int added = 0, dedupedStreams = 0, dropped = 0;
         for (var oldRow = 0; oldRow < snapshot.Count; oldRow++)
         {
@@ -169,7 +170,7 @@ public static class BnkMedia
                 foreach (var (sid, payload) in plan)
                 {
                     var wem = MakeWemEntry(sid, payload, wwiseIndex);
-                    newIndices.Add(wem);
+                    newIndices.Add(WpkIndexRecord.FromSyntheticMedia(wem));
                     newEntries[newIndices.Count - 1] = wem;
                     added++;
                 }
@@ -228,32 +229,25 @@ public static class BnkMedia
             }
         }
 
-        archive.Indices.Clear();
-        archive.Indices.AddRange(newIndices);
-        archive.Entries.Clear();
-        foreach (var (row, entry) in newEntries)
-        {
-            archive.Entries[row] = entry;
-        }
-        archive.SetFileCount(newIndices.Count);
+        archive.ReplaceIndexAndEntries(newIndices, newEntries);
 
         Log.Info($"Wwise: expanded {expandedBanks} bank media, dropped {dropped} duplicate(s), " +
                  $"{newIndices.Count} entries");
         return added;
     }
 
-    private static NpkEntry MakeWemEntry(uint sid, byte[] payload, WwiseEventIndex? wwiseIndex)
+    private static ArchiveEntry MakeWemEntry(uint sid, byte[] payload, WwiseEventIndex? wwiseIndex)
     {
-        var entry = new NpkEntry
+        var entry = new ArchiveEntry
         {
             Filename = WemDisplayName(sid, wwiseIndex),
             Data = payload,
             FileSignature = sid,
             FileLength = (uint)payload.Length,
             FileOriginalLength = (uint)payload.Length,
-            DataFlags = NpkEntryDataFlags.None,
+            DataFlags = ArchiveEntryDataFlags.None,
             Category = Detection.GetFileCategory("wem"),
-            State = NpkEntryState.Cached,
+            State = ArchiveEntryState.Cached,
             IsSynthetic = true,
         };
         entry.Extension = "wem";
@@ -410,9 +404,9 @@ public static class BnkMedia
             {
                 label = wwiseIndex.LabelForSid(sid.Value);
             }
-            else if (!string.IsNullOrEmpty(entry.RawHashHex))
+            else if (!string.IsNullOrEmpty(entry.IndexHash))
             {
-                label = wwiseIndex.LabelForMd5(entry.RawHashHex);
+                label = wwiseIndex.LabelForMd5(entry.IndexHash);
             }
             var name = !string.IsNullOrEmpty(label) ? $"{label}.wem" : entry.Filename;
             if (string.IsNullOrEmpty(name))
@@ -433,6 +427,10 @@ public static class BnkMedia
             if (!string.Equals(candidate, entry.Filename, StringComparison.Ordinal))
             {
                 entry.Filename = candidate;
+                if (entry.IsSynthetic)
+                {
+                    archive.RenameEntry(row, candidate);
+                }
                 renamed++;
             }
         }

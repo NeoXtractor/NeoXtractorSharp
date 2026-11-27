@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Avalonia.Media;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Models;
@@ -25,14 +25,14 @@ public sealed class EntryRow : INotifyPropertyChanged
 
     private string _displayName = string.Empty;
     private bool _isVisible = true;
-    private NpkEntryState _state;
+    private ArchiveEntryState _state;
     private bool _isLoaded;
     private bool _isError;
     private bool _isEncrypted;
 
     public int Row { get; init; }
 
-    public NpkEntry? Entry { get; set; }
+    public ArchiveEntry? Entry { get; set; }
 
     public string DisplayName
     {
@@ -46,7 +46,7 @@ public sealed class EntryRow : INotifyPropertyChanged
         set => SetField(ref _isVisible, value);
     }
 
-    public NpkEntryState State
+    public ArchiveEntryState State
     {
         get => _state;
         set
@@ -131,9 +131,9 @@ public sealed class EntryRow : INotifyPropertyChanged
         ? Brushes.Transparent
         : State switch
         {
-            NpkEntryState.Unloaded => ErrorBackground,
-            NpkEntryState.PrimaryLoad => PrimaryBackground,
-            NpkEntryState.SecondaryLoad => SecondaryBackground,
+            ArchiveEntryState.Unloaded => ErrorBackground,
+            ArchiveEntryState.PrimaryLoad => PrimaryBackground,
+            ArchiveEntryState.SecondaryLoad => SecondaryBackground,
             _ => BackgroundFromTheme(),
         };
 

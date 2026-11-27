@@ -41,11 +41,11 @@ public static class VfsPathRestorer
         }
 
         var restored = 0;
-        foreach (var record in archive.Indices)
+        for (var row = 0; row < archive.FileCount; row++)
         {
-            if (byMd5.TryGetValue(record.RawHashHex, out var path) && record.Filename != path)
+            if (byMd5.TryGetValue(archive.GetEntryInfo(row).IndexHash, out var path) &&
+                archive.RenameEntry(row, path))
             {
-                record.Filename = path;
                 restored++;
             }
         }

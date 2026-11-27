@@ -12,9 +12,9 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Cocos;
 using NeoXtractor.Core.Images;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Viewers;
@@ -225,7 +225,7 @@ public sealed class CocosViewer : ViewerBase
         "csb", "cjson", "json", "plist", "atlas", "fnt",
     };
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         _entryName = entry.Filename;
 
@@ -273,7 +273,7 @@ public sealed class CocosViewer : ViewerBase
         LoadInspector(null);
     }
 
-    private void LoadEntry(NpkEntry entry)
+    private void LoadEntry(ArchiveEntry entry)
     {
         byte[] data = entry.Data;
         string extension = entry.Extension.ToLowerInvariant();

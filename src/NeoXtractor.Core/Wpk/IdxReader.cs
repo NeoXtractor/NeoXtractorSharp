@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Wpk;
 
@@ -64,13 +63,13 @@ public static class IdxReader
         return (rawHash, pkg, off, size, hdr);
     }
 
-    public static List<NpkIndex> ReadIdxIndices(Stream file, int fileCount)
+    internal static List<WpkIndexRecord> ReadIdxIndices(Stream file, int fileCount)
     {
         var recSize = DetectIdxRecSize(file, fileCount);
         Log.Info($"IDX record size: {recSize} bytes");
         file.Seek(WpkConstants.IdxHeadSize, SeekOrigin.Begin);
 
-        var indices = new List<NpkIndex>(fileCount);
+        var indices = new List<WpkIndexRecord>(fileCount);
         for (var i = 0; i < fileCount; i++)
         {
             var rec = new byte[recSize];
@@ -79,7 +78,7 @@ public static class IdxReader
             var (rawHash, pkgId, fileOff, payloadSize, hdrSize) = ParseIdxRecord(rec, recSize);
             var totalSize = (uint)(hdrSize + payloadSize);
 
-            var index = new NpkIndex
+            var index = new WpkIndexRecord
             {
                 // Python: int.from_bytes(raw_hash, "little") — a 128-bit value that
                 // must be truncated to 64 bits for the C# field.
@@ -87,14 +86,11 @@ public static class IdxReader
                 FileOffset = fileOff,
                 FileLength = totalSize,
                 FileOriginalLength = totalSize,
-                Zcrc = 0,
-                Crc = 0,
-                FileStructure = null,
                 Filename = Convert.ToHexString(rawHash).ToLowerInvariant(),
                 PkgId = pkgId,
                 HdrSize = hdrSize,
                 PayloadSize = payloadSize,
-                RawHashHex = Convert.ToHexString(rawHash).ToLowerInvariant(),
+                IndexHash = Convert.ToHexString(rawHash).ToLowerInvariant(),
             };
 
             indices.Add(index);

@@ -10,10 +10,10 @@ internal static class ArchiveScan
 {
     private const long CollectionThresholdBytes = 256L * 1024 * 1024;
 
-    public static HashSet<NpkEntry> LoadEntries(
+    public static HashSet<ArchiveEntry> LoadEntries(
         IArchiveReader reader, CancellationToken cancellationToken, Action<int> reportProgress)
     {
-        var matches = new HashSet<NpkEntry>(ReferenceEqualityComparer.Instance);
+        var matches = new HashSet<ArchiveEntry>(ReferenceEqualityComparer.Instance);
         var indices = new int[reader.FileCount];
         for (var i = 0; i < indices.Length; i++)
         {
@@ -45,9 +45,9 @@ internal static class ArchiveScan
         });
         return matches;
 
-        void RememberBipedHead(NpkEntry? entry)
+        void RememberBipedHead(ArchiveEntry? entry)
         {
-            if (entry is not null && NpkEntryFilter.ContainsBipedHead(entry.Data))
+            if (entry is not null && ArchiveEntryFilter.ContainsBipedHead(entry.Data))
             {
                 matches.Add(entry);
             }

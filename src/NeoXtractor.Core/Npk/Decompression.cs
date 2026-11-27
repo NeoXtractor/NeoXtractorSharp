@@ -43,13 +43,14 @@ public static class Decompression
         return new Rotor(asdfTm);
     }
 
-    public static byte[] DecompressEntry(NpkEntry entry) => entry.ZipFlag.Value switch
-    {
-        CompressionType.Zlib => ZlibDecompress(entry.Data, entry.FileOriginalLength),
-        CompressionType.Lz4 => Lz4Decompress(entry.Data, entry.FileOriginalLength),
-        CompressionType.Zstandard => ZstdDecompress(entry.Data),
-        _ => entry.Data,
-    };
+    internal static byte[] DecompressEntry(byte[] data, CompressionType compression, uint originalLength) =>
+        compression.Value switch
+        {
+            CompressionType.Zlib => ZlibDecompress(data, originalLength),
+            CompressionType.Lz4 => Lz4Decompress(data, originalLength),
+            CompressionType.Zstandard => ZstdDecompress(data),
+            _ => data,
+        };
 
     public static byte[] ZlibDecompress(byte[] data, uint expectedSize)
     {
@@ -175,13 +176,9 @@ public static class Decompression
         return outBuf.ToArray();
     }
 
-    public static bool CheckNxs3(NpkEntry entry) => CheckNxs3(entry.Data);
-
     public static bool CheckNxs3(byte[] data) =>
         data.Length >= 8 && (data.AsSpan(0, 8).SequenceEqual("NXS3\x03\x00\x00\x01"u8)
             || data.AsSpan(0, 8).SequenceEqual(new byte[] { 0x4E, 0x58, 0x5A, 0x00, 0x47, 0x38, 0x36, 0x00 }));
-
-    public static bool CheckRotor(NpkEntry entry) => CheckRotor(entry.Data);
 
     public static bool CheckRotor(byte[] data) =>
         data.Length >= 2 && (data[0] == 0x1D && data[1] == 0x04 || data[0] == 0x15 && data[1] == 0x23);

@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Transformation;
 using Avalonia.Platform;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Images;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Theme;
@@ -101,7 +102,7 @@ public sealed class TextureViewer : ViewerBase
         "dds", "pvr", "ktx", "ktx_low", "astc", "cbk",
     };
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         _loadGeneration++;
         var extension = ValidateExtension(entry);
@@ -121,7 +122,7 @@ public sealed class TextureViewer : ViewerBase
         ApplyModifiers();
     }
 
-    public override async Task SetFileAsync(NpkEntry entry)
+    public override async Task SetFileAsync(ArchiveEntry entry)
     {
         var generation = ++_loadGeneration;
         var extension = ValidateExtension(entry);
@@ -150,7 +151,7 @@ public sealed class TextureViewer : ViewerBase
         await ApplyModifiersAsync();
     }
 
-    private string ValidateExtension(NpkEntry entry)
+    private string ValidateExtension(ArchiveEntry entry)
     {
         var extension = entry.Extension.ToLowerInvariant();
         if (!AcceptedExtensions.Contains(extension))

@@ -1,10 +1,9 @@
+using NeoXtractor.Core.Archives;
 using System.Diagnostics;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 using NeoXtractor.Core.Audio.Wwise.Mapping;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.VFSHashTable;
-using Npk = NeoXtractor.Core.Npk;
 using Wpk = NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping;
@@ -158,14 +157,6 @@ public static class PathRestorer
         }
     }
 
-    /// <summary>Returns the available base and hot-update name tables for this package.</summary>
-    public static List<string> ThyCandidates(string idxPath) =>
-        IdentityVHashTablePaths.FindForArchive(idxPath, requireCompanion: true);
-
-    /// <summary>Returns keys, optional item hashes, and entry MD5s for a name table.</summary>
-    public static List<(uint Key, uint? Item, string Md5)> ReadThyRows(string thyPath) =>
-        VfsHashTable.ReadRows(thyPath).Select(row => (row.Key, row.Item, row.Md5)).ToList();
-
     /// <summary>
     /// Name every IDX row whose md5 matches a THFB record resolved through the
     /// bundled path index. Returns the count of renamed rows.
@@ -190,7 +181,7 @@ public static class PathRestorer
         var index = GetPathIndex(pathIndexPath);
         var restored = index is null
             ? 0
-            : VfsPathRestorer.Restore(reader, thyPaths ?? ThyCandidates(idxPath), index);
+            : VfsPathRestorer.Restore(reader, thyPaths ?? IdentityVHashTablePaths.FindForArchive(idxPath, requireCompanion: true), index);
 
         // `script` modules carry their own path; use it where the tables did not.
         if (stem == "script")
@@ -198,11 +189,9 @@ public static class PathRestorer
             restored += RestoreScriptBytecodePaths(reader, stem);
         }
 
-        Log.Info($"Path restore: {restored}/{reader.Indices.Count} entries named for {Path.GetFileName(idxPath)} in {started.Elapsed.TotalMilliseconds:F1} ms");
+        Log.Info($"Path restore: {restored}/{reader.FileCount} entries named for {Path.GetFileName(idxPath)} in {started.Elapsed.TotalMilliseconds:F1} ms");
         return restored;
     }
-
-    private static bool IsUnnamed(Npk.NpkIndex record) => record.Filename == record.RawHashHex;
 
     /// <summary>
     /// Name still-hashed `script` rows from the marshal header of their bytecode.
@@ -215,14 +204,15 @@ public static class PathRestorer
     private static int RestoreScriptBytecodePaths(Wpk.IdxWpkFile reader, string package)
     {
         var restored = 0;
-        foreach (var (position, record) in reader.Indices.Select((value, index) => (index, value)).ToList())
+        for (var position = 0; position < reader.FileCount; position++)
         {
-            if (!IsUnnamed(record))
+            var record = reader.GetEntryInfo(position);
+            if (record.Filename != record.IndexHash)
             {
                 continue;
             }
 
-            Npk.NpkEntry entry;
+            ArchiveEntry entry;
             try
             {
                 entry = reader.LoadEntry(position);
@@ -256,8 +246,7 @@ public static class PathRestorer
             }
 
             var name = $"{package}/{Path.ChangeExtension(relative, ".nxs")}";
-            record.Filename = name;
-            entry.Filename = name;
+            reader.RenameEntry(position, name);
             entry.Extension = "nxs";
             restored++;
         }

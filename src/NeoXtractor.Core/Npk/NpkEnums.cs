@@ -50,38 +50,3 @@ public readonly record struct DecryptionType
         _ => $"UNKNOWN({Value})",
     };
 }
-
-/// <summary>Entry categories (core/npk/enums.py NPKEntryFileCategories).</summary>
-public static class NpkEntryFileCategories
-{
-    public const string Mesh = "Mesh";
-    public const string Texture = "Texture";
-    public const string Character = "Character";
-    public const string Bank = "Bank";
-    public const string Skin = "Skin";
-    public const string Xml = "NeoX XML";
-    public const string Csb = "Cocos2D UI";
-    public const string Other = "Other";
-}
-
-/// <summary>Flags for NPK entry data (class_types.py NPKEntryDataFlags).</summary>
-[Flags]
-public enum NpkEntryDataFlags
-{
-    None = 0,
-    Text = 1,
-    Nxs3Packed = 2,
-    RotorPacked = 4,
-    Encrypted = 8,
-    Error = 16,
-}
-
-/// <summary>Entry load state (class_types.py State).</summary>
-[Flags]
-public enum NpkEntryState
-{
-    Unloaded = 0,
-    Cached = 1,
-    PrimaryLoad = 2,
-    SecondaryLoad = 4,
-}

@@ -84,7 +84,7 @@ public static class ParallelEntryLoader
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var workerToken = stop.Token;
-        using var results = new BlockingCollection<(int Index, NpkEntry? Entry)>(degree * 2);
+        using var results = new BlockingCollection<(int Index, ArchiveEntry? Entry)>(degree * 2);
 
         var producer = Task.Run(() =>
         {
@@ -135,7 +135,7 @@ public static class ParallelEntryLoader
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private static NpkEntry? TryDecode(IArchiveReader reader, int index)
+    private static ArchiveEntry? TryDecode(IArchiveReader reader, int index)
     {
         try
         {
@@ -151,7 +151,7 @@ public static class ParallelEntryLoader
     private static void Publish(
         IArchiveReader reader,
         int index,
-        NpkEntry? entry,
+        ArchiveEntry? entry,
         bool retainData,
         Action<int>? onEntryPublished)
     {

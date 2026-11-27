@@ -87,7 +87,8 @@ directories such as `Common`, `Misc`, or `Helpers2`.
 | `Bindict/`        | Bindict/PYC structure parsing                                                      |
 | `XmlConverter/`   | Conversion between custom binary structures and XML                                |
 | `Video/NewBasis/` | NBS, IVF, MKV, and related processing                                              |
-| `Mapping/`        | Host-independent contracts and registration for path recovery and Wwise mapping |
+| `Mapping/`        | Game mapping contracts, VFS path restoration, and hashed archive-path lookup |
+| `VFSHashTable/`   | Shared THFB name and item table parsing                                            |
 | `Plugins/`        | Game plugin discovery, configuration, command, and self-test contracts |
 | `Formats/`        | Special-format processor registration, processing pipeline, and plugin loading     |
 | `Hashing/`        | Hash algorithm implementations                                                     |
@@ -97,22 +98,22 @@ Root-level files such as `Config.cs` and `Utils.cs` should contain only
 genuinely cross-domain functionality with clear responsibilities. Put
 new feature code in its specific domain directory whenever possible.
 
-Concrete Identity V path and Wwise mapping belongs under
-[IdentityV/Id5Mapping](src/NeoXtractor.Plugin/IdentityV/Id5Mapping).
-The plugin owns its index data and mapping tools. Core retains reusable
-Wwise container and codec operations in `Audio/Wwise/` and consumes
-game-specific mapping through `Core/Mapping/` contracts.
+[IdentityV/Id5Mapping](src/NeoXtractor.Plugin/IdentityV/Id5Mapping)
+owns the game-specific index data, asset discovery, and name sources.
+Core provides shared VFS table parsing and path restoration, plus Wwise
+bank and event mapping in `Audio/Wwise/Mapping/`.
 
 ### 1.3 Important Existing Boundaries
 
-- `IArchiveReader` and `ArchiveFactory` are defined in
-  [ArchiveFactory.cs](src/NeoXtractor.Core/Archives/ArchiveFactory.cs).
-  The factory probes container magic and opens `NpkFile` for NXPK
-  and EXPK or `IdxWpkFile` for SKPW IDX and standalone FKPW WPK.
-  Use `GetEntryInfo` and the read-only `ArchiveEntryInfo`
-  snapshot for host code that needs only metadata. Existing readers and
-  plugins can keep using the `Indices` and `NpkEntry` APIs. Keep format
-  checks local to features that require properties specific to one reader.
+- [IArchiveReader](src/NeoXtractor.Core/Archives/IArchiveReader.cs)
+  returns `ArchiveEntryInfo` snapshots for metadata and `ArchiveEntry`
+  for materialized payloads. Container record layouts belong to the
+  corresponding reader. [ArchiveFactory](src/NeoXtractor.Core/Archives/ArchiveFactory.cs)
+  chooses the reader from the container magic.
+- Cocos dependency reads use `IArchiveReader`. The resolver can borrow
+  cached bytes or decode a transient entry. Hashed path lookup is a
+  reader capability. IDX/WPK uses the selected game's VFS name tables
+  and resets the lookup when its tables or row order change.
 - [GamePlugins](src/NeoXtractor.Core/Plugins/GamePlugins.cs) discovers
   `GamePlugin` implementations and initializes the selected plugins.
   The game contract covers configuration, initialization, optional
@@ -326,7 +327,10 @@ following as important architectural constraints:
    merging, path restoration, and game selection. Exercise those options
    through the host when changing WPK resolution.
 2. `LoadEntry` decodes and publishes to the reader cache.
-   `DecodeEntry` returns a decoded entry for `PublishEntry`.
+   `DecodeEntry` returns an `ArchiveEntry` without publishing it.
+   Keep format-specific offsets, flags, and wrapper state in the reader
+   or its decode routine. Retain the unprocessed payload alongside the
+   decoded view only when a format processor changes the exported bytes.
    In a parallel scan, only the publishing thread updates the cache.
    Other callers that use `LoadEntry` may seek a shared stream
    or write to that cache. Route parallel scans through
@@ -680,7 +684,7 @@ Example:
 /// <exception cref="ArgumentOutOfRangeException">
 /// The index is outside the archive entry range.
 /// </exception>
-public NpkEntry LoadEntry(int index)
+public ArchiveEntry LoadEntry(int index)
 {
     // ...
 }

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Views;
@@ -50,7 +51,7 @@ public sealed class BnkViewer : ViewerBase
 
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "bnk" };
 
-    public override void SetFile(NpkEntry entry)
+    public override void SetFile(ArchiveEntry entry)
     {
         _container = new BnkContainer.Bnk(entry.Data);
         _files.ItemsSource = _container.ListFiles();
@@ -102,7 +103,7 @@ public sealed class BnkViewer : ViewerBase
         _wemWindow.Activate();
     }
 
-    private static NpkEntry MakeWemEntry(string fileId, byte[] content) => new()
+    private static ArchiveEntry MakeWemEntry(string fileId, byte[] content) => new()
     {
         Filename = $"{fileId}.wem",
         Data = content,
@@ -110,7 +111,7 @@ public sealed class BnkViewer : ViewerBase
         FileLength = (uint)content.Length,
         FileOriginalLength = (uint)content.Length,
         Category = Detection.GetFileCategory("wem"),
-        State = NpkEntryState.Cached,
+        State = ArchiveEntryState.Cached,
         IsSynthetic = true,
     };
 
