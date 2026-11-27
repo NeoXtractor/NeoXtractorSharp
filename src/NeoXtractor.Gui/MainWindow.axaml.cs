@@ -189,6 +189,19 @@ public partial class MainWindow : Window
 
     private void RefreshConfigList()
     {
+        // Keep the generic config as the first entry: the combo box maps its
+        // selection by index into Configs, so the list itself has to be ordered
+        // rather than just selecting a different row.
+        var configs = _configManager.Configs;
+        var genericIndex = configs.FindIndex(
+            config => string.Equals(config.GameId, "generic", StringComparison.OrdinalIgnoreCase));
+        if (genericIndex > 0)
+        {
+            var generic = configs[genericIndex];
+            configs.RemoveAt(genericIndex);
+            configs.Insert(0, generic);
+        }
+
         _suppressConfigChange = true;
         ActiveConfigComboBox.Items.Clear();
         foreach (var config in _configManager.Configs)
@@ -197,7 +210,11 @@ public partial class MainWindow : Window
         }
         if (ActiveConfigComboBox.ItemCount > 0)
         {
-            ActiveConfigComboBox.SelectedIndex = 0;
+            // Start on the generic config: a fresh window should not default to
+            // one game's container format just because its id sorts first.
+            var generic = _configManager.Configs.FindIndex(
+                config => string.Equals(config.GameId, "generic", StringComparison.OrdinalIgnoreCase));
+            ActiveConfigComboBox.SelectedIndex = generic >= 0 ? generic : 0;
         }
         _suppressConfigChange = false;
         if (ActiveConfigComboBox.SelectedIndex >= 0)
@@ -284,21 +301,37 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Only the selected game's plugin formats are offered, and the generic
+        // entry stays first so the dialog never defaults to a game-only format.
+        // The game id is ASCII-only; display names may contain CJK text.
+        var gameId = _config.GameId;
+        var pluginPatterns = ArchiveFactory.PluginFileExtensionsFor(gameId)
+            .Select(extension => "*" + extension)
+            .ToArray();
+        var filters = new List<FilePickerFileType>
+        {
+            new("Supported Archives")
+            {
+                Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", .. pluginPatterns],
+            },
+        };
+        if (pluginPatterns.Length > 0)
+        {
+            filters.Add(new FilePickerFileType($"{(gameId ?? "Plugin")} ({string.Join(' ', pluginPatterns)})")
+            {
+                Patterns = pluginPatterns,
+            });
+        }
+        filters.Add(new FilePickerFileType("NPK Files (*.npk *.expk)") { Patterns = ["*.npk", "*.expk"] });
+        filters.Add(new FilePickerFileType("IDX Files (*.idx)") { Patterns = ["*.idx"] });
+        filters.Add(new FilePickerFileType("WPK Files (*.wpk)") { Patterns = ["*.wpk"] });
+        filters.Add(FilePickerFileTypes.All);
+
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Open Archive File",
             AllowMultiple = false,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Supported Archives")
-                {
-                    Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", .. ArchiveFactory.PluginFileExtensions.Select(extension => "*" + extension)],
-                },
-                new FilePickerFileType("NPK Files (*.npk *.expk)") { Patterns = ["*.npk", "*.expk"] },
-                new FilePickerFileType("IDX Files (*.idx)") { Patterns = ["*.idx"] },
-                new FilePickerFileType("WPK Files (*.wpk)") { Patterns = ["*.wpk"] },
-                FilePickerFileTypes.All,
-            ],
+            FileTypeFilter = filters,
         });
         if (files.Count > 0 && !IsArchiveBusy)
         {

@@ -24,6 +24,22 @@ public static class ArchiveFactory
     public static IEnumerable<string> PluginFileExtensions =>
         Providers.Value.SelectMany(provider => provider.FileExtensions).Distinct(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Extensions contributed by the plugin of one game. An unknown or missing
+    /// game id yields nothing, so a dialog never offers another game's formats.
+    /// Use <see cref="PluginFileExtensions"/> when every installed plugin is wanted.
+    /// </summary>
+    public static IReadOnlyList<string> PluginFileExtensionsFor(string? gameId)
+    {
+        if (string.IsNullOrEmpty(gameId))
+        {
+            return [];
+        }
+        return GamePlugins.Get(gameId)?.ArchiveProvider is { } provider
+            ? provider.FileExtensions.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+            : [];
+    }
+
     public static IArchiveReader Open(string path, NpkReadOptions? options = null,
         WpkOpenOptions? wpkOptions = null)
     {
