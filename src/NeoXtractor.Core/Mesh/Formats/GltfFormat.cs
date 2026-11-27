@@ -65,7 +65,7 @@ public static class GltfFormat
         var boneNodes = new List<BoneNode>();
         var armatureChildren = new List<int> { 2 };
         List<int>? joints = null;
-        var rootNode = 0;
+        var rootJoint = 0;
         var skeleton = 0;
         byte[]? jointBytes = null;
         byte[]? weightBytes = null;
@@ -87,8 +87,11 @@ public static class GltfFormat
                 if (parentIndex == -1)
                 {
                     armatureChildren.Add(nodeIndex);
-                    skeleton = nodeIndex;
-                    rootNode = nodeIndex;
+                    if (skeleton == 0)
+                    {
+                        skeleton = nodeIndex;
+                        rootJoint = i;
+                    }
                 }
                 else if (parentIndex < boneNodes.Count)
                 {
@@ -102,19 +105,41 @@ public static class GltfFormat
 
             joints ??= [];
 
-            var jointIndicesData = new List<int>();
-            foreach (var jointList in mesh.Bones.Joints)
+            var jointIndicesData = new List<int>(mesh.VertexCount * 4);
+            var weightsData = new List<double>(mesh.VertexCount * 4);
+            for (var vertex = 0; vertex < mesh.VertexCount; vertex++)
             {
-                foreach (var joint in jointList)
+                var firstWeight = weightsData.Count;
+                var vertexJoints = vertex < mesh.Bones.Joints.Count ? mesh.Bones.Joints[vertex] : [];
+                var vertexWeights = vertex < mesh.Bones.Weights.Count ? mesh.Bones.Weights[vertex] : [];
+                double total = 0;
+                for (var influence = 0; influence < 4; influence++)
                 {
-                    jointIndicesData.Add(joint is 255 or 65535 ? rootNode : joint);
+                    var joint = influence < vertexJoints.Length ? vertexJoints[influence] : rootJoint;
+                    var weight = influence < vertexWeights.Length ? vertexWeights[influence] : 0.0;
+                    if (!double.IsFinite(weight) || weight < 0 || (uint)joint >= (uint)boneCount)
+                    {
+                        joint = rootJoint;
+                        weight = 0;
+                    }
+                    jointIndicesData.Add(joint);
+                    weightsData.Add(weight);
+                    total += weight;
                 }
-            }
 
-            var weightsData = new List<double>();
-            foreach (var weightList in mesh.Bones.Weights)
-            {
-                weightsData.AddRange(weightList);
+                if (total == 0)
+                {
+                    // glTF requires each skinned vertex to have a normalized influence.
+                    // Use the root for vertices with no assignment in the source mesh.
+                    jointIndicesData[firstWeight] = rootJoint;
+                    weightsData[firstWeight] = 1;
+                    continue;
+                }
+
+                for (var influence = 0; influence < 4; influence++)
+                {
+                    weightsData[firstWeight + influence] /= total;
+                }
             }
 
             var inverseMatrixData = new List<double>();
@@ -129,6 +154,19 @@ public static class GltfFormat
             bufferData.AddRange(jointBytes);
             bufferData.AddRange(weightBytes);
             bufferData.AddRange(inverseMatrixBytes);
+        }
+
+        var additionalUvBytes = mesh.Mesh.AdditionalUvLayers
+            .Select(layer => DataPackers.PackFloatArray(layer.SelectMany(uv => uv).ToList()))
+            .ToArray();
+        var hasFaces = faceData.Count > 0;
+        const int faceAccessor = 3;
+        var jointsAccessor = hasFaces ? faceAccessor + 1 : faceAccessor;
+        var firstAdditionalUv = jointsAccessor + (mesh.HasBones ? 3 : 0);
+        var additionalUvOffset = bufferData.Count;
+        foreach (var layer in additionalUvBytes)
+        {
+            bufferData.AddRange(layer);
         }
 
         var nodes = new StringBuilder();
@@ -167,27 +205,52 @@ public static class GltfFormat
         builder.Append(",\"meshes\":[{\"name\":\"Mesh\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2");
         if (mesh.HasBones)
         {
-            builder.Append(",\"JOINTS_0\":4,\"WEIGHTS_0\":5");
+            builder.Append(",\"JOINTS_0\":").Append(jointsAccessor)
+                .Append(",\"WEIGHTS_0\":").Append(jointsAccessor + 1);
         }
 
-        builder.Append("},\"indices\":3,\"mode\":4}]}]");
+        for (var layer = 0; layer < additionalUvBytes.Length; layer++)
+        {
+            builder.Append(",\"TEXCOORD_").Append(layer + 1).Append("\":").Append(firstAdditionalUv + layer);
+        }
+
+        builder.Append('}');
+        if (hasFaces)
+        {
+            builder.Append(",\"indices\":").Append(faceAccessor).Append(",\"mode\":4");
+        }
+        else
+        {
+            builder.Append(",\"mode\":0");
+        }
+        builder.Append("}]}]");
 
         builder.Append(",\"accessors\":[");
         AppendAccessor(builder, 0, 5126, mesh.VertexCount, "VEC3", PositionMin(positionData), PositionMax(positionData));
         builder.Append(',');
         AppendAccessor(builder, 1, 5126, mesh.VertexCount, "VEC3", [-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
         builder.Append(',');
-        AppendAccessor(builder, 2, 5126, mesh.UvCount, "VEC2", [0.0, 0.0], [1.0, 1.0]);
-        builder.Append(',');
-        AppendAccessor(builder, 3, 5125, mesh.FaceCount * 3, "SCALAR", null, null);
+        AppendAccessor(builder, 2, 5126, mesh.UvCount, "VEC2", null, null);
+        if (hasFaces)
+        {
+            builder.Append(',');
+            AppendAccessor(builder, faceAccessor, 5125, faceData.Count, "SCALAR", null, null);
+        }
         if (mesh.HasBones)
         {
             builder.Append(',');
-            AppendAccessor(builder, 4, 5123, mesh.Mesh.Vertexes, "VEC4", null, null);
+            AppendAccessor(builder, jointsAccessor, 5123, mesh.Mesh.Vertexes, "VEC4", null, null);
             builder.Append(',');
-            AppendAccessor(builder, 5, 5126, mesh.Mesh.Vertexes, "VEC4", null, null);
+            AppendAccessor(builder, jointsAccessor + 1, 5126, mesh.Mesh.Vertexes, "VEC4", null, null);
             builder.Append(',');
-            AppendAccessor(builder, 6, 5126, mesh.Bones.Count, "MAT4", null, null);
+            AppendAccessor(builder, jointsAccessor + 2, 5126, mesh.Bones.Count, "MAT4", null, null);
+        }
+
+        for (var layer = 0; layer < additionalUvBytes.Length; layer++)
+        {
+            builder.Append(',');
+            AppendAccessor(builder, firstAdditionalUv + layer, 5126, mesh.Mesh.AdditionalUvLayers[layer].Count,
+                "VEC2", null, null);
         }
 
         builder.Append(']');
@@ -198,8 +261,11 @@ public static class GltfFormat
         AppendBufferView(builder, normalOffset, normalBytes.Length);
         builder.Append(',');
         AppendBufferView(builder, uvOffset, uvBytes.Length);
-        builder.Append(',');
-        AppendBufferView(builder, faceOffset, faceBytes.Length);
+        if (hasFaces)
+        {
+            builder.Append(',');
+            AppendBufferView(builder, faceOffset, faceBytes.Length);
+        }
         if (mesh.HasBones)
         {
             var jointIndicesOffset = faceOffset + faceBytes.Length;
@@ -211,6 +277,13 @@ public static class GltfFormat
             AppendBufferView(builder, weightsOffset, weightBytes.Length);
             builder.Append(',');
             AppendBufferView(builder, inverseMatrixOffset, inverseMatrixBytes!.Length);
+        }
+
+        foreach (var layer in additionalUvBytes)
+        {
+            builder.Append(',');
+            AppendBufferView(builder, additionalUvOffset, layer.Length);
+            additionalUvOffset += layer.Length;
         }
 
         builder.Append(']');

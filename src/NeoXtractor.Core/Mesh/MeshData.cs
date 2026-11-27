@@ -16,6 +16,9 @@ public sealed class Mesh
     public List<int[]> Face { get; } = [];
 
     public List<double[]> Uv { get; } = [];
+
+    /// <summary>Additional UV sets in the same per-vertex order as <see cref="Uv"/>.</summary>
+    public List<List<double[]>> AdditionalUvLayers { get; } = [];
 }
 
 /// <summary>Represents the bone/skeleton part of a full mesh file (port of Bones).</summary>

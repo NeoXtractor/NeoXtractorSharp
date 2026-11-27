@@ -146,7 +146,7 @@ public static class FbxFormat
 
     private static Node BuildObjects(MeshData mesh, double[] vertices, List<int> polygonIndex)
     {
-        var geometry = new Node("Geometry", GeometryId, "Geometry::NeoxMesh", "Mesh")
+        var geometry = new Node("Geometry", GeometryId, ObjectName("NeoxMesh", "Geometry"), "Mesh")
             .Add(
                 new Node("Properties70"),
                 N("GeometryVersion", 124),
@@ -217,7 +217,7 @@ public static class FbxFormat
         }
         geometry.Add(layer);
 
-        var model = new Node("Model", ModelId, "Model::NeoxMesh", "Mesh")
+        var model = new Node("Model", ModelId, ObjectName("NeoxMesh", "Model"), "Mesh")
             .Add(
                 N("Version", 232),
                 new Node("Properties70")
@@ -229,7 +229,7 @@ public static class FbxFormat
                 N("Shading", true),
                 N("Culling", "CullingOff"));
 
-        var material = new Node("Material", MaterialId, "Material::NeoxMaterial", string.Empty)
+        var material = new Node("Material", MaterialId, ObjectName("NeoxMaterial", "Material"), string.Empty)
             .Add(
                 N("Version", 102),
                 N("ShadingModel", "phong"),
@@ -261,6 +261,9 @@ public static class FbxFormat
         }
         return node;
     }
+
+    // Binary FBX separates the object name and class with bytes 00 01.
+    private static string ObjectName(string name, string type) => name + "\0\u0001" + type;
 
     private static Node N(string name, params object[] properties) => new Node(name).With(properties);
 

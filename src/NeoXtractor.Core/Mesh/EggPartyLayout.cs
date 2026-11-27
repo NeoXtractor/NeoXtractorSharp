@@ -3,22 +3,18 @@ using System.Buffers.Binary;
 namespace NeoXtractor.Core.Mesh;
 
 /// <summary>
-/// Pure helpers for the NeoX v4 115-bits-per-vertex layout
+/// Pure helpers for the NeoX v4 geometry stream
 /// (port of core/mesh_loader/parsers/eggparty_layout.py).
 /// </summary>
 public static class EggPartyLayout
 {
     public const uint MeshMagic = 0xBBC88034;
 
-    public const int BitsPerVertex = 115;
+    internal const byte FloatPositions = 1 << 0;
+    internal const byte OmitFaces = 1 << 1;
+    internal const byte OmitTangents = 1 << 2;
 
-    /// <summary>Two bit fields per coordinate; the third wraps around the record.</summary>
-    public static readonly ((int LowStart, int LowEnd), (int HighStart, int HighEnd))[] PositionFields =
-    [
-        ((8, 19), (20, 27)),
-        ((27, 39), (40, 47)),
-        ((48, 59), (60, 64)),
-    ];
+    internal static int PositionStride(byte flags) => (flags & FloatPositions) != 0 ? 12 : 8;
 
     /// <summary>Little-endian bit columns to an unsigned integer per row.</summary>
     public static ulong[] BitsToInt(byte[,] bits, int count)
@@ -60,35 +56,84 @@ public static class EggPartyLayout
         return bits;
     }
 
-    /// <summary>Decode the bit-packed position block into integer-valued doubles.</summary>
-    public static double[,] DecodePositions(byte[] blob, int vertexCount)
+    /// <summary>Decode positions from a geometry block starting with its flags byte.</summary>
+    public static double[,] DecodePositions(ReadOnlySpan<byte> blob, int vertexCount)
     {
-        var bits = UnpackRecords(blob, vertexCount);
-        var result = new double[vertexCount, 3];
-
-        for (var coordinate = 0; coordinate < 3; coordinate++)
+        if (blob.IsEmpty || vertexCount < 0)
         {
-            var ((lowStart, lowEnd), (highStart, highEnd)) = PositionFields[coordinate];
-            var lowWidth = lowEnd - lowStart;
-            var low = BitsToInt(Slice(bits, lowStart, lowEnd), lowWidth);
-            var high = BitsToInt(Slice(bits, highStart, highEnd), highEnd - highStart);
-            for (var vertex = 0; vertex < vertexCount; vertex++)
-            {
-                result[vertex, coordinate] = low[vertex] + ((ulong)high[vertex] << lowWidth);
-            }
+            throw new InvalidDataException("invalid position block");
         }
 
-        // Bits 0..2 were once read as extra high bits of z. They are a per-vertex
-        // flag: a single stray value of 4 in a 16k-vertex mesh shifted one vertex
-        // 131072 units away and inflated the bounding box, so they are ignored.
+        var stride = PositionStride(blob[0]);
+        if ((long)vertexCount * stride > blob.Length - 1)
+        {
+            throw new InvalidDataException("position block truncated");
+        }
+
+        var body = blob[1..];
+        var result = new double[vertexCount, 3];
+        if (stride == 12)
+        {
+            for (var vertex = 0; vertex < vertexCount; vertex++)
+            {
+                for (var axis = 0; axis < 3; axis++)
+                {
+                    var value = BinaryPrimitives.ReadSingleLittleEndian(body[(vertex * stride + axis * 4)..]);
+                    if (!float.IsFinite(value))
+                    {
+                        throw new InvalidDataException("mesh position is not finite");
+                    }
+                    result[vertex, axis] = value;
+                }
+            }
+            return result;
+        }
+
+        // Three consecutive 20-bit signed-magnitude values in a little-endian word.
+        for (var vertex = 0; vertex < vertexCount; vertex++)
+        {
+            var packed = BinaryPrimitives.ReadUInt64LittleEndian(body[(vertex * stride)..]);
+            for (var axis = 0; axis < 3; axis++)
+            {
+                var field = (packed >> (axis * 20)) & 0xFFFFF;
+                var magnitude = (field & 0x7FFFF) / 2048.0;
+                result[vertex, axis] = (field & 0x80000) != 0 ? -magnitude : magnitude;
+            }
+        }
         return result;
     }
 
-    /// <summary>Face indices are three signed 16-bit deltas, prefix-summed globally.</summary>
-    public static int[,] DecodeFaces(byte[] blob, int faceCount)
+    internal static double[,] DecodeNormals(ReadOnlySpan<byte> blob, int vertexCount)
     {
-        var needed = faceCount * 6;
-        if (blob.Length < needed)
+        var result = new double[vertexCount, 3];
+        for (var vertex = 0; vertex < vertexCount; vertex++)
+        {
+            var start = vertex * 3;
+            var x = unchecked((sbyte)blob[start]) / 127.0;
+            var y = unchecked((sbyte)blob[start + 1]) / 127.0;
+            var z = unchecked((sbyte)blob[start + 2]) / 127.0;
+            var length = Math.Sqrt(x * x + y * y + z * z);
+            if (length > 0)
+            {
+                result[vertex, 0] = x / length;
+                result[vertex, 1] = y / length;
+                result[vertex, 2] = z / length;
+            }
+        }
+        return result;
+    }
+
+    internal static long TangentSize(int vertexCount)
+    {
+        var components = 3L * vertexCount;
+        // Every component has one bitmap bit. A byte-aligned bitmap has a trailing byte.
+        return components + components / 8 + 1;
+    }
+
+    /// <summary>Face indices are three signed 16-bit deltas, prefix-summed globally.</summary>
+    public static int[,] DecodeFaces(ReadOnlySpan<byte> blob, int faceCount)
+    {
+        if (faceCount < 0 || (long)faceCount * 6 > blob.Length)
         {
             throw new InvalidDataException("face block truncated");
         }
@@ -97,8 +142,12 @@ public static class EggPartyLayout
         long running = 0;
         for (var i = 0; i < faceCount * 3; i++)
         {
-            var delta = BinaryPrimitives.ReadInt16LittleEndian(blob.AsSpan(i * 2, 2));
+            var delta = BinaryPrimitives.ReadInt16LittleEndian(blob[(i * 2)..]);
             running += delta;
+            if (running is < int.MinValue or > int.MaxValue)
+            {
+                throw new InvalidDataException("mesh face index overflow");
+            }
             result[i / 3, i % 3] = (int)running;
         }
 
@@ -106,10 +155,9 @@ public static class EggPartyLayout
     }
 
     /// <summary>UVs are pairs of float16. Returns null when the block is not sane.</summary>
-    public static double[,]? DecodeUv(byte[] blob, int count)
+    public static double[,]? DecodeUv(ReadOnlySpan<byte> blob, int count)
     {
-        var needed = count * 4;
-        if (count <= 0 || blob.Length < needed)
+        if (count <= 0 || (long)count * 4 > blob.Length)
         {
             return null;
         }
@@ -117,7 +165,7 @@ public static class EggPartyLayout
         var uv = new double[count, 2];
         for (var i = 0; i < count * 2; i++)
         {
-            var bits = BinaryPrimitives.ReadUInt16LittleEndian(blob.AsSpan(i * 2, 2));
+            var bits = BinaryPrimitives.ReadUInt16LittleEndian(blob[(i * 2)..]);
             var value = (double)BitConverter.UInt16BitsToHalf(bits);
             uv[i / 2, i % 2] = value;
         }
@@ -126,7 +174,7 @@ public static class EggPartyLayout
         {
             for (var k = 0; k < 2; k++)
             {
-                if (!double.IsFinite(uv[i, k]) || uv[i, k] < -0.01 || uv[i, k] > 1.01)
+                if (!double.IsFinite(uv[i, k]))
                 {
                     return null;
                 }
@@ -134,20 +182,5 @@ public static class EggPartyLayout
         }
 
         return uv;
-    }
-
-    private static byte[,] Slice(byte[,] bits, int start, int end)
-    {
-        var rows = bits.GetLength(0);
-        var result = new byte[rows, end - start];
-        for (var row = 0; row < rows; row++)
-        {
-            for (var column = start; column < end; column++)
-            {
-                result[row, column - start] = bits[row, column];
-            }
-        }
-
-        return result;
     }
 }

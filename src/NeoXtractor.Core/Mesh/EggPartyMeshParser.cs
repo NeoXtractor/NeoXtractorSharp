@@ -5,7 +5,7 @@ using NeoXtractor.Core.Infrastructure;
 namespace NeoXtractor.Core.Mesh;
 
 /// <summary>
-/// Parser for the NeoX mesh v4 "115-bit per vertex" layout used by EggParty
+/// Parser for the NeoX mesh v4 geometry stream used by EggParty
 /// (port of core/mesh_loader/parsers/eggparty.py).
 /// </summary>
 public sealed class EggPartyMeshParser
@@ -39,170 +39,83 @@ public sealed class EggPartyMeshParser
         var header = ReadHeader(data);
 
         var vertexCount = header.VertexCount;
-        var faceCount = header.FaceCount;
-        var dataStart = header.DataStart;
-        var endOffset = header.EndOffset;
+        var geometry = data.AsSpan(header.DataStart, header.EndOffset - header.DataStart);
+        var flags = geometry[0];
+        var faceCount = (flags & EggPartyLayout.OmitFaces) == 0 ? header.FaceCount : 0;
 
-        long uvTotal = 0;
-        long colorTotal = 0;
+        long uvCount = 0;
+        long colorCount = 0;
         foreach (var submesh in header.Submeshes)
         {
-            uvTotal += (long)submesh.UvLayers * submesh.VertexCount;
-            colorTotal += (long)submesh.ColorLength * submesh.VertexCount;
+            uvCount = checked(uvCount + (long)submesh.UvLayers * submesh.VertexCount);
+            colorCount = checked(colorCount + (long)submesh.ColorLength * submesh.VertexCount);
         }
 
-        var uvSize = (int)(4 * uvTotal);
-        var colorSize = (int)(4 * colorTotal);
-        var tailSize = 12 * vertexCount + 32;
-
-        // Positions are 64 bits per vertex and always come first. What follows
-        // is a per-vertex attribute block whose width depends on which
-        // attributes the asset carries: 51 bits for the 115-bit character
-        // layout, 24 bits for the lighter prop layout. Both are tried and the
-        // candidate whose sections end exactly on endOffset wins.
-        var facesOffset = -1;
-        var hasTail = false;
-        int[,]? faces = null;
-        foreach (var candidate in FacesOffsetCandidates(dataStart, vertexCount, faceCount, uvSize, colorSize, tailSize, endOffset))
+        var normalOffset = 1L + (long)EggPartyLayout.PositionStride(flags) * vertexCount;
+        var tangentOffset = normalOffset + 3L * vertexCount;
+        var faceOffset = tangentOffset + ((flags & EggPartyLayout.OmitTangents) == 0
+            ? EggPartyLayout.TangentSize(vertexCount)
+            : 0);
+        var uvOffset = faceOffset + 6L * faceCount;
+        var colorOffset = checked(uvOffset + 4 * uvCount);
+        var tailOffset = checked(colorOffset + 4 * colorCount);
+        var tailSize = 12L * vertexCount + 32;
+        if (tailOffset > geometry.Length)
         {
-            if (candidate < dataStart || candidate + faceCount * 6 > data.Length)
-            {
-                continue;
-            }
-
-            var remainder = endOffset - (candidate + faceCount * 6 + uvSize + colorSize);
-            if (remainder != 0 && remainder != tailSize)
-            {
-                continue;
-            }
-
-            var decoded = EggPartyLayout.DecodeFaces(Slice(data, candidate, candidate + faceCount * 6), faceCount);
-            var minIndex = int.MaxValue;
-            var maxIndex = int.MinValue;
-            var inRange = true;
-            foreach (var index in decoded)
-            {
-                if (index < 0 || index >= vertexCount)
-                {
-                    inRange = false;
-                    break;
-                }
-
-                minIndex = Math.Min(minIndex, index);
-                maxIndex = Math.Max(maxIndex, index);
-            }
-
-            // A run of zero bytes decodes to all-zero faces and passes the range
-            // check, so an offset that lands in padding used to win over the real
-            // face block. A genuine triangle list always references >1 vertex.
-            if (!inRange || minIndex == maxIndex)
-            {
-                continue;
-            }
-
-            facesOffset = candidate;
-            hasTail = remainder == tailSize;
-            faces = decoded;
-            break;
+            throw new InvalidDataException("mesh geometry passes overran the declared geometry");
         }
-
-        if (facesOffset < 0 || faces is null)
+        var remaining = geometry.Length - tailOffset;
+        if (remaining != 0 && remaining != tailSize)
         {
-            throw new InvalidDataException("no consistent section layout");
+            throw new InvalidDataException("unrecognized mesh geometry tail");
         }
 
-        var uvOffset = facesOffset + faceCount * 6;
-        var positions = EggPartyLayout.DecodePositions(Slice(data, dataStart, dataStart + 8 * vertexCount), vertexCount);
-
-        var uv = EggPartyLayout.DecodeUv(Slice(data, uvOffset, uvOffset + uvSize), (int)uvTotal);
-        if (uv is null)
+        var positions = EggPartyLayout.DecodePositions(geometry[..(int)normalOffset], vertexCount);
+        var normals = EggPartyLayout.DecodeNormals(geometry[(int)normalOffset..(int)tangentOffset], vertexCount);
+        var faces = EggPartyLayout.DecodeFaces(geometry[(int)faceOffset..(int)uvOffset], faceCount);
+        foreach (var index in faces)
         {
-            uv = new double[vertexCount, 2];
+            if ((uint)index >= (uint)vertexCount)
+            {
+                throw new InvalidDataException("mesh face index out of range");
+            }
         }
+
+        var uv = EggPartyLayout.DecodeUv(geometry[(int)uvOffset..(int)colorOffset], (int)uvCount);
 
         var joints = new int[vertexCount, 4];
         var weights = new double[vertexCount, 4];
-        if (hasTail && header.HasBones is 1 or 4)
+        if (remaining == tailSize && header.HasBones is 1 or 4)
         {
-            var tailOffset = uvOffset + uvSize + colorSize;
-            var tail = Slice(data, tailOffset, tailOffset + tailSize);
-            var rawJoints = new int[vertexCount, 12];
-            for (var i = 0; i < vertexCount * 12; i++)
-            {
-                rawJoints[i / 12, i % 12] = tail[i];
-            }
-
-            var boneLimit = Math.Max(header.BoneCount, 1);
-            var rawWeights = new double[vertexCount, 4];
+            var tail = geometry[(int)tailOffset..];
             for (var vertex = 0; vertex < vertexCount; vertex++)
             {
-                for (var k = 0; k < 4; k++)
+                double total = 0;
+                for (var influence = 0; influence < 4; influence++)
                 {
-                    var index = rawJoints[vertex, k];
-                    var bad = index < 0 || index >= boneLimit;
-                    joints[vertex, k] = bad ? 0 : index;
-                    rawWeights[vertex, k] = bad
-                        ? 0.0
-                        : BinaryPrimitives.ReadUInt16LittleEndian(tail.AsSpan(4 + (vertex * 4 + k) * 2, 2));
-                }
-            }
+                    var joint = tail[vertex * 12 + influence];
+                    if (joint >= header.BoneCount)
+                    {
+                        continue;
+                    }
 
-            for (var vertex = 0; vertex < vertexCount; vertex++)
-            {
-                var total = rawWeights[vertex, 0] + rawWeights[vertex, 1] + rawWeights[vertex, 2] + rawWeights[vertex, 3];
-                if (total == 0)
-                {
-                    total = 1.0;
+                    var weight = BinaryPrimitives.ReadUInt16LittleEndian(tail[(4 + (vertex * 4 + influence) * 2)..]);
+                    joints[vertex, influence] = joint;
+                    weights[vertex, influence] = weight;
+                    total += weight;
                 }
 
-                for (var k = 0; k < 4; k++)
+                if (total > 0)
                 {
-                    weights[vertex, k] = rawWeights[vertex, k] / total;
+                    for (var influence = 0; influence < 4; influence++)
+                    {
+                        weights[vertex, influence] /= total;
+                    }
                 }
             }
         }
 
-        var normals = new double[vertexCount, 3];
-        for (var face = 0; face < faceCount; face++)
-        {
-            var i0 = faces[face, 0];
-            var i1 = faces[face, 1];
-            var i2 = faces[face, 2];
-            double ax = positions[i1, 0] - positions[i0, 0];
-            double ay = positions[i1, 1] - positions[i0, 1];
-            double az = positions[i1, 2] - positions[i0, 2];
-            double bx = positions[i2, 0] - positions[i0, 0];
-            double by = positions[i2, 1] - positions[i0, 1];
-            double bz = positions[i2, 2] - positions[i0, 2];
-            var nx = ay * bz - az * by;
-            var ny = az * bx - ax * bz;
-            var nz = ax * by - ay * bx;
-            for (var k = 0; k < 3; k++)
-            {
-                var index = faces[face, k];
-                normals[index, 0] += nx;
-                normals[index, 1] += ny;
-                normals[index, 2] += nz;
-            }
-        }
-
-        for (var vertex = 0; vertex < vertexCount; vertex++)
-        {
-            var length = Math.Sqrt(
-                normals[vertex, 0] * normals[vertex, 0] +
-                normals[vertex, 1] * normals[vertex, 1] +
-                normals[vertex, 2] * normals[vertex, 2]);
-            if (length == 0)
-            {
-                length = 1.0;
-            }
-
-            normals[vertex, 0] /= length;
-            normals[vertex, 1] /= length;
-            normals[vertex, 2] /= length;
-        }
-
-        Log.Info($"MESH: v4/115-bit | VERTS: {vertexCount} | FACES: {faceCount} | UV: {uvTotal}");
+        Log.Info($"MESH: v4 pass stream | VERTS: {vertexCount} | FACES: {faceCount} | UV: {uvCount} | FLAG: 0x{flags:X2}");
 
         var mesh = new Mesh { Vertexes = vertexCount, Faces = faceCount };
         for (var vertex = 0; vertex < vertexCount; vertex++)
@@ -216,10 +129,7 @@ public sealed class EggPartyMeshParser
             mesh.Face.Add([faces[face, 0], faces[face, 1], faces[face, 2]]);
         }
 
-        for (var i = 0; i < uv.GetLength(0); i++)
-        {
-            mesh.Uv.Add([uv[i, 0], uv[i, 1]]);
-        }
+        PopulateUvLayers(mesh, header, uv);
 
         var bones = new Bones
         {
@@ -238,28 +148,46 @@ public sealed class EggPartyMeshParser
         return new MeshData { Version = 4, Type = 1, Mesh = mesh, Bones = bones };
     }
 
-    /// <summary>
-    /// Candidate offsets for the face block. The Python reference uses the
-    /// 115-bit stride unconditionally; that is tried first so assets with a
-    /// degenerate all-zero candidate near endOffset cannot shadow the real
-    /// block. endOffset-derived offsets then cover the lighter 24-bit prop
-    /// layout, followed by the two fixed strides as a last resort.
-    /// </summary>
-    private static IEnumerable<int> FacesOffsetCandidates(
-        int dataStart,
-        int vertexCount,
-        int faceCount,
-        int uvSize,
-        int colorSize,
-        int tailSize,
-        int endOffset)
+    private static void PopulateUvLayers(Mesh mesh, Header header, double[,]? uv)
     {
-        yield return dataStart + (EggPartyLayout.BitsPerVertex * vertexCount + 16) / 8;
-        var tail = faceCount * 6 + uvSize + colorSize;
-        yield return endOffset - tail - tailSize;
-        yield return endOffset - tail;
-        yield return dataStart + 11 * vertexCount + 1;
-        yield return dataStart + 11 * vertexCount;
+        if (uv is null)
+        {
+            for (var vertex = 0; vertex < header.VertexCount; vertex++)
+            {
+                mesh.Uv.Add([0.0, 0.0]);
+            }
+            return;
+        }
+
+        if (header.Submeshes.Sum(submesh => (long)submesh.VertexCount) != header.VertexCount)
+        {
+            throw new InvalidDataException("mesh UV sections do not cover the vertex table");
+        }
+
+        var layerCount = header.Submeshes.Max(submesh => submesh.UvLayers);
+        for (var layer = 1; layer < layerCount; layer++)
+        {
+            mesh.AdditionalUvLayers.Add(new List<double[]>(header.VertexCount));
+        }
+
+        // Each submesh stores every vertex of one UV layer before its next layer.
+        var firstUv = 0;
+        foreach (var submesh in header.Submeshes)
+        {
+            var vertexCount = (int)submesh.VertexCount;
+            for (var layer = 0; layer < layerCount; layer++)
+            {
+                var target = layer == 0 ? mesh.Uv : mesh.AdditionalUvLayers[layer - 1];
+                var layerStart = firstUv + layer * vertexCount;
+                for (var vertex = 0; vertex < vertexCount; vertex++)
+                {
+                    target.Add(layer < submesh.UvLayers
+                        ? [uv[layerStart + vertex, 0], uv[layerStart + vertex, 1]]
+                        : [0.0, 0.0]);
+                }
+            }
+            firstUv += vertexCount * submesh.UvLayers;
+        }
     }
 
     /// <summary>
@@ -669,12 +597,17 @@ public sealed class EggPartyMeshParser
             p += 1; // flag after the bone block, always 0
         }
 
-        header.EndOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p, 4));
+        var endOffset = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p, 4));
+        if (endOffset > data.Length || endOffset <= p + 4)
+        {
+            throw new InvalidDataException("invalid mesh geometry end offset");
+        }
+        header.EndOffset = (int)endOffset;
         p += 4;
 
         while (true)
         {
-            if (p + 10 > data.Length)
+            if (header.EndOffset - p < 10)
             {
                 throw new InvalidDataException("submesh table overran the file");
             }
@@ -693,18 +626,15 @@ public sealed class EggPartyMeshParser
             p += 10;
         }
 
-        header.VertexCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p, 4));
-        header.FaceCount = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p + 4, 4));
+        var vertices = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p, 4));
+        var faces = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(p + 4, 4));
         header.DataStart = p + 8;
-
+        if (vertices > int.MaxValue || faces > int.MaxValue || header.DataStart >= header.EndOffset)
+        {
+            throw new InvalidDataException("invalid mesh geometry counts or start offset");
+        }
+        header.VertexCount = (int)vertices;
+        header.FaceCount = (int)faces;
         return header;
-    }
-
-    /// <summary>Python slice semantics: clamp to the array instead of throwing.</summary>
-    private static byte[] Slice(byte[] data, int start, int end)
-    {
-        start = Math.Clamp(start, 0, data.Length);
-        end = Math.Clamp(end, start, data.Length);
-        return data.AsSpan(start, end - start).ToArray();
     }
 }
