@@ -6,7 +6,6 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Plugin.IdentityV.Ui;
 
@@ -22,7 +21,7 @@ public sealed class IdentityVPathMappingWindow : Window
     private static readonly FilePickerFileType ThyFilter =
         new("Name tables (*.thy, *.thx)") { Patterns = ["*.thy", "*.thx"] };
 
-    private readonly IdxWpkFile? _archive;
+    private readonly IPathMappedArchive? _archive;
     private readonly string? _idxPath;
     private readonly IWwiseMapping? _existingIndex;
     private readonly IGameMappingSupport? _mapping;
@@ -39,7 +38,7 @@ public sealed class IdentityVPathMappingWindow : Window
     private int _restored;
     private bool _autoReloaded;
 
-    public IdentityVPathMappingWindow(IdxWpkFile? archive, string? idxPath, IWwiseMapping? existingIndex)
+    public IdentityVPathMappingWindow(IPathMappedArchive? archive, string? idxPath, IWwiseMapping? existingIndex)
     {
         _archive = archive;
         _idxPath = idxPath;

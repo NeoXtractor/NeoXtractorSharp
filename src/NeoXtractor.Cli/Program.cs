@@ -7,6 +7,7 @@ using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Hashing;
 using NeoXtractor.Core.Images;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Video.NewBasis;

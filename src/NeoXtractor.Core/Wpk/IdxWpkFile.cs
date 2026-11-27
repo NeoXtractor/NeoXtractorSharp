@@ -3,7 +3,6 @@ using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Wpk;
 
@@ -11,7 +10,7 @@ namespace NeoXtractor.Core.Wpk;
 /// Reader for SKPW IDX + WPK packages and standalone FKPW WPK files.
 /// Ported from core/wpk/wpk_file.py.
 /// </summary>
-public sealed class IdxWpkFile : IArchiveReader
+public sealed class IdxWpkFile : IPathMappedArchive
 {
     private readonly Dictionary<uint, FileStream?> _wpkCache = [];
     private readonly Dictionary<string, FileStream?> _altHandleCache = [];
@@ -21,12 +20,11 @@ public sealed class IdxWpkFile : IArchiveReader
 
     public string FilePath { get; }
     public string ArchiveType => Mode == "idx" ? "SKPW IDX" : "FKPW WPK";
-    public NpkReadOptions Options { get; }
     public bool MergeCounterpart { get; }
     public bool RestorePaths { get; }
 
-    internal Dictionary<int, ArchiveEntry> Entries { get; } = [];
-    internal List<WpkIndexRecord> Indices { get; } = [];
+    private Dictionary<int, ArchiveEntry> Entries { get; set; } = [];
+    private List<WpkIndexRecord> Indices { get; set; } = [];
     public int FileCount => Indices.Count;
 
     public ArchiveEntryInfo GetEntryInfo(int index) => Indices[index].GetInfo();
@@ -35,7 +33,7 @@ public sealed class IdxWpkFile : IArchiveReader
     public string? GameId { get; }
 
     public string Mode { get; private set; } = string.Empty;
-    public string? IdxPath { get; private set; }
+    public string? IndexPath { get; private set; }
     public string? WpkPath { get; private set; }
     public string BaseDir { get; }
     public string BaseStem { get; }
@@ -62,11 +60,9 @@ public sealed class IdxWpkFile : IArchiveReader
     private readonly SlotFileResolver _slotFileResolver;
     private readonly WpkPayloadProcessor _payloadProcessor = new();
 
-    public IdxWpkFile(string filePath, NpkReadOptions? options = null,
-        bool mergeCounterpart = false, bool restorePaths = false, string? gameId = null)
+    public IdxWpkFile(string filePath, bool mergeCounterpart = false, bool restorePaths = false, string? gameId = null)
     {
         FilePath = filePath;
-        Options = options ?? new NpkReadOptions();
         MergeCounterpart = mergeCounterpart;
         RestorePaths = restorePaths;
         // Set before the automatic restore below so the package is named with
@@ -87,9 +83,9 @@ public sealed class IdxWpkFile : IArchiveReader
         if (magic.SequenceEqual(WpkConstants.IdxMagic))
         {
             Mode = "idx";
-            IdxPath = filePath;
-            Log.Info($"Opening IDX file: {IdxPath}");
-            using var file = SharedFile.OpenRead(IdxPath);
+            IndexPath = filePath;
+            Log.Info($"Opening IDX file: {IndexPath}");
+            using var file = SharedFile.OpenRead(IndexPath);
             var count = IdxReader.ReadHeader(file);
             Indices.AddRange(IdxReader.ReadIdxIndices(file, count));
             if (MergeCounterpart)
@@ -130,14 +126,14 @@ public sealed class IdxWpkFile : IArchiveReader
     /// Re-run path restoration with the given .thy tables (base first) and an
     /// optional path_index.bin (null keeps the bundled one).
     /// </summary>
-    public int ApplyPathMapping(IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null)
+    public int ApplyPathMapping(IReadOnlyList<string>? tablePaths = null, string? pathIndexPath = null)
     {
         if (Mode != "idx")
         {
             return 0;
         }
-        var restored = PathMapping.Resolve(GameId)?.RestorePaths(this, thyPaths, pathIndexPath) ?? 0;
-        _selectedNameTables = thyPaths?.ToArray();
+        var restored = PathMapping.Resolve(GameId)?.RestorePaths(this, tablePaths, pathIndexPath) ?? 0;
+        _selectedNameTables = tablePaths?.ToArray();
         ResetPathLookup();
         return restored;
     }
@@ -164,27 +160,46 @@ public sealed class IdxWpkFile : IArchiveReader
 
     private VfsEntryLookup? CreatePathLookup()
     {
-        if (IdxPath is null || PathMapping.Resolve(GameId) is not { } mapping)
+        if (IndexPath is null || PathMapping.Resolve(GameId) is not { } mapping)
         {
             return null;
         }
 
-        var tables = _selectedNameTables ?? mapping.FindNameTables(IdxPath, requireItemTable: false);
+        var tables = _selectedNameTables ?? mapping.FindNameTables(IndexPath, requireItemTable: false);
         return VfsEntryLookup.Create(this, mapping, tables);
     }
 
     private void ResetPathLookup() =>
         Volatile.Write(ref _pathLookup, new Lazy<VfsEntryLookup?>(CreatePathLookup));
 
-    internal void ReplaceIndexAndEntries(List<WpkIndexRecord> records, Dictionary<int, ArchiveEntry> entries)
+    public void ReplaceIndex(IReadOnlyList<ArchiveIndexItem> rows)
     {
-        Indices.Clear();
-        Indices.AddRange(records);
-        Entries.Clear();
-        foreach (var (index, entry) in entries)
+        var indices = new List<WpkIndexRecord>(rows.Count);
+        var entries = new Dictionary<int, ArchiveEntry>(rows.Count);
+        foreach (var row in rows)
         {
-            Entries.Add(index, entry);
+            var newIndex = indices.Count;
+            if (row.SourceIndex is { } sourceIndex)
+            {
+                indices.Add(Indices[sourceIndex]);
+            }
+            else if (row.Entry is { IsSynthetic: true } synthetic)
+            {
+                indices.Add(WpkIndexRecord.FromSyntheticMedia(synthetic));
+            }
+            else
+            {
+                throw new ArgumentException("New archive rows require synthetic payloads.", nameof(rows));
+            }
+
+            if (row.Entry is { } entry)
+            {
+                entries.Add(newIndex, entry);
+            }
         }
+
+        Indices = indices;
+        Entries = entries;
         ResetPathLookup();
     }
 
@@ -227,8 +242,8 @@ public sealed class IdxWpkFile : IArchiveReader
     /// </summary>
     private void MergeCounterpartIdx()
     {
-        var idxDir = Path.GetDirectoryName(Path.GetFullPath(IdxPath ?? FilePath))!;
-        var name = Path.GetFileName(IdxPath ?? FilePath)!;
+        var idxDir = Path.GetDirectoryName(Path.GetFullPath(IndexPath ?? FilePath))!;
+        var name = Path.GetFileName(IndexPath ?? FilePath)!;
         var parent = Path.GetDirectoryName(idxDir)!;
         var isHot = string.Equals(Path.GetFileName(parent), "documents", StringComparison.OrdinalIgnoreCase);
         var counterpartDir = isHot

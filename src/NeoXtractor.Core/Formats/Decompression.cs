@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using NeoXtractor.Core.Infrastructure;
 
-namespace NeoXtractor.Core.Npk;
+namespace NeoXtractor.Core.Formats;
 
 /// <summary>
 /// Decompression and unpacking helpers, ported from core/npk/decompression.py.
@@ -42,15 +42,6 @@ public static class Decompression
             + "'";
         return new Rotor(asdfTm);
     }
-
-    internal static byte[] DecompressEntry(byte[] data, CompressionType compression, uint originalLength) =>
-        compression.Value switch
-        {
-            CompressionType.Zlib => ZlibDecompress(data, originalLength),
-            CompressionType.Lz4 => Lz4Decompress(data, originalLength),
-            CompressionType.Zstandard => ZstdDecompress(data),
-            _ => data,
-        };
 
     public static byte[] ZlibDecompress(byte[] data, uint expectedSize)
     {

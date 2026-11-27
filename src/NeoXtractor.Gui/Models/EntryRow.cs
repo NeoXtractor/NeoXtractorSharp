@@ -1,12 +1,13 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Media;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Models;
 
-/// <summary>One row of the NPK file list (gui/models/npk_file_model.py).</summary>
+/// <summary>One archive file row and its preview state.</summary>
 public sealed class EntryRow : INotifyPropertyChanged
 {
     public static readonly IBrush ErrorBackground = new SolidColorBrush(Color.Parse("#ff0000"));
@@ -23,6 +24,8 @@ public sealed class EntryRow : INotifyPropertyChanged
     public static readonly Geometry FileIcon =
         Geometry.Parse("M3,1 L9,1 L13,5 L13,15 L3,15 Z M9,1 L9,5 L13,5 Z");
 
+    private string _treeName = string.Empty;
+    private Thickness _treeIndent;
     private string _displayName = string.Empty;
     private bool _isVisible = true;
     private ArchiveEntryState _state;
@@ -31,6 +34,7 @@ public sealed class EntryRow : INotifyPropertyChanged
     private bool _isEncrypted;
 
     public int Row { get; init; }
+    public string IndexedName { get; set; } = string.Empty;
 
     public ArchiveEntry? Entry { get; set; }
 
@@ -38,6 +42,15 @@ public sealed class EntryRow : INotifyPropertyChanged
     {
         get => _displayName;
         set => SetField(ref _displayName, value);
+    }
+
+    public string TreeName => _treeName;
+    public Thickness TreeIndent => _treeIndent;
+
+    internal void SetTreeDisplay(string name, int depth)
+    {
+        SetField(ref _treeName, name, nameof(TreeName));
+        SetField(ref _treeIndent, new Thickness(depth * 16, 0, 0, 0), nameof(TreeIndent));
     }
 
     public bool IsVisible

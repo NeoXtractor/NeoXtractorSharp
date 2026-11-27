@@ -3,10 +3,10 @@ using System.Text.RegularExpressions;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 
-namespace NeoXtractor.Core.Npk;
+namespace NeoXtractor.Core.Formats;
 
 /// <summary>
-/// Utilities for file format detection in NPK files, ported from core/npk/detection.py.
+/// Detects file formats from decoded resource payloads.
 /// </summary>
 public static partial class Detection
 {

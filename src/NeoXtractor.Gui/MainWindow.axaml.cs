@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -10,9 +9,7 @@ using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
-using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Abstractions;
 using NeoXtractor.Gui.Archives;
 using NeoXtractor.Gui.Plugins;
@@ -43,7 +40,9 @@ public partial class MainWindow : Window
     private readonly SettingsManager _settings = null!;
     private readonly ConfigManager _configManager = null!;
     private readonly ThemeManager _theme = null!;
-    private readonly ObservableCollection<EntryRow> _visibleRows = [];
+    private readonly List<EntryRow> _filteredRows = [];
+    private readonly ArchiveEntryTree _entryTree = new();
+    private bool _updatingTree;
     private readonly List<EntryRow> _allRows = [];
     private readonly ArchiveEntryFilter _filter = new();
     private readonly Dictionary<Type, ViewerTabWindow> _viewerWindows = [];
@@ -83,7 +82,6 @@ public partial class MainWindow : Window
         _configManager = configManager;
         _theme = theme;
 
-        NpkFileListBox.ItemsSource = _visibleRows;
         CategoryFilterComboBox.Items.Add("All");
         foreach (var category in CategoryValues)
         {
@@ -135,6 +133,7 @@ public partial class MainWindow : Window
 
         NpkFileListBox.SelectionChanged += OnSelectionChanged;
         NpkFileListBox.DoubleTapped += OnListDoubleTapped;
+        NpkFileListBox.KeyDown += OnListKeyDown;
         NpkFileListBox.AddHandler(PointerPressedEvent, OnListPointerPressed, RoutingStrategies.Tunnel);
 
         CancelButton.Click += (_, _) => _loadCancellation?.Cancel();
@@ -182,7 +181,7 @@ public partial class MainWindow : Window
             }
             if (!_closingRequested)
             {
-                FilterAppliedRows();
+                RefreshVisibleRows();
             }
         };
         ToolsMenu.Items.Add(id5);
@@ -306,7 +305,7 @@ public partial class MainWindow : Window
             await (_archiveOperation = LoadArchiveAsync(files[0].Path.LocalPath));
             if (!_closingRequested)
             {
-                FilterAppliedRows();
+                RefreshVisibleRows();
             }
         }
     }
@@ -347,12 +346,7 @@ public partial class MainWindow : Window
             _allRows.Clear();
             for (var i = 0; i < reader.FileCount; i++)
             {
-                var row = new EntryRow
-                {
-                    Row = i,
-                    DisplayName = NpkUtil.GetFilenameInConfig(_config, i, reader, false, null),
-                };
-                _allRows.Add(row);
+                _allRows.Add(CreateEntryRow(reader, i));
             }
             RefreshVisibleRows();
 
@@ -384,7 +378,7 @@ public partial class MainWindow : Window
             // are read from the package entries, so an index built earlier sees
             // no banks and leaves every media unnamed
             // (parity with main_window.py `_loading_complete`).
-            if (wwise && IsWwiseArchive(path) && reader is IdxWpkFile idxFile)
+            if (wwise && IsWwiseArchive(path) && reader is IPathMappedArchive idxFile)
             {
                 var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
                 _wwiseIndex = await Task.Run(
@@ -455,10 +449,12 @@ public partial class MainWindow : Window
         row.State = entry.State;
         row.IsError = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Error);
         row.IsEncrypted = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted);
-        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, index, reader, true, entry);
-        if (_wwiseIndex is not null && index < reader.FileCount)
+        var info = reader.GetEntryInfo(index);
+        row.IndexedName = info.Filename;
+        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, info, entry);
+        if (_wwiseIndex is not null)
         {
-            var label = _wwiseIndex.LabelForMd5(reader.GetEntryInfo(index).IndexHash);
+            var label = _wwiseIndex.LabelForMd5(info.IndexHash);
             if (!string.IsNullOrEmpty(label))
             {
                 row.DisplayName = label;
@@ -466,7 +462,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RefreshRowName(EntryRow row) => UpdateRowAfterLoad(row.Row);
+    private void RefreshRowName(EntryRow row)
+    {
+        var previous = row.DisplayName;
+        UpdateRowAfterLoad(row.Row);
+        if (row.DisplayName != previous)
+        {
+            RefreshVisibleRows();
+        }
+    }
 
     /// <summary>
     /// Payload reload for interactive paths; the read runs off the UI thread and
@@ -559,11 +563,7 @@ public partial class MainWindow : Window
         }
         for (var i = 0; i < CurrentArchive.FileCount; i++)
         {
-            _allRows.Add(new EntryRow
-            {
-                Row = i,
-                DisplayName = NpkUtil.GetFilenameInConfig(_config, i, CurrentArchive, false, null),
-            });
+            _allRows.Add(CreateEntryRow(CurrentArchive, i));
         }
         foreach (var row in _allRows)
         {
@@ -572,46 +572,140 @@ public partial class MainWindow : Window
         RefreshVisibleRows();
     }
 
+    private EntryRow CreateEntryRow(IArchiveReader reader, int index)
+    {
+        var info = reader.GetEntryInfo(index);
+        return new EntryRow
+        {
+            Row = index,
+            IndexedName = info.Filename,
+            DisplayName = NpkUtil.GetFilenameInConfig(_config, info),
+        };
+    }
+
     private static bool IsWwiseArchive(string? path) =>
         string.Equals(
             Path.GetFileNameWithoutExtension(path ?? string.Empty),
             "wwise",
             StringComparison.OrdinalIgnoreCase);
 
-    private void FilterAppliedRows()
-    {
-        var selected = _currentRow;
-        RefreshVisibleRows();
-        if (selected is not null && selected.IsVisible)
-        {
-            NpkFileListBox.SelectedItem = selected;
-        }
-    }
-
     private void RefreshVisibleRows()
     {
-        _visibleRows.Clear();
+        _filteredRows.Clear();
         foreach (var row in _allRows)
         {
             var hasBipedHead = _filter.RequiresBipedHead && row.Entry is { } entry && _bipedHeadEntries.Contains(entry);
             row.IsVisible = _filter.IsVisible(row, hasBipedHead);
             if (row.IsVisible)
             {
-                _visibleRows.Add(row);
+                _filteredRows.Add(row);
             }
         }
-        if (_visibleRows.Count > 0)
+
+        _entryTree.Rebuild(_filteredRows, _filter.FilterString);
+        UpdateTreeProjection();
+    }
+
+    private void UpdateTreeProjection(ArchiveDirectoryRow? anchor = null)
+    {
+        var previousPrimary = NpkFileListBox.SelectedItem;
+        var selected = NpkFileListBox.SelectedItems?.Cast<object>().ToArray() ?? [];
+        var rows = _entryTree.VisibleItems();
+        var visible = new HashSet<object>(rows);
+        _updatingTree = true;
+        try
         {
-            NpkFileListBox.ScrollIntoView(_visibleRows[0]);
+            NpkFileListBox.ItemsSource = rows;
+            NpkFileListBox.SelectedItems!.Clear();
+            foreach (var item in selected)
+            {
+                var current = item is ArchiveDirectoryRow folder ? _entryTree.FindDirectory(folder.Path) : item;
+                if (current is not null && visible.Contains(current))
+                {
+                    NpkFileListBox.SelectedItems.Add(current);
+                }
+            }
+            if (anchor is not null && visible.Contains(anchor) && NpkFileListBox.SelectedItems.Count == 0)
+            {
+                NpkFileListBox.SelectedItem = anchor;
+            }
+        }
+        finally
+        {
+            _updatingTree = false;
+        }
+
+        var currentPrimary = NpkFileListBox.SelectedItem;
+        if (!ReferenceEquals(previousPrimary, currentPrimary))
+        {
+            _previewLoadCancellation?.Cancel();
+        }
+        if (!ReferenceEquals(_currentRow, currentPrimary))
+        {
+            ClearSelectedPreview();
+        }
+
+        var scrollTarget = (object?)anchor ?? NpkFileListBox.SelectedItem;
+        if (scrollTarget is null && rows.Count > 0)
+        {
+            scrollTarget = rows[0];
+        }
+        if (scrollTarget is not null)
+        {
+            NpkFileListBox.ScrollIntoView(scrollTarget);
+        }
+    }
+
+    private void ClearSelectedPreview()
+    {
+        if (_currentRow is { } current)
+        {
+            current.State = ArchiveEntryState.Cached;
+            _currentRow = null;
+            Preview.Clear();
+        }
+    }
+
+    private void OnFolderToggleClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ArchiveDirectoryRow folder })
+        {
+            SetFolderExpanded(folder, !folder.IsExpanded);
+        }
+    }
+
+    private void OnListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (NpkFileListBox.SelectedItem is ArchiveDirectoryRow folder && e.Key is Key.Left or Key.Right or Key.Enter)
+        {
+            SetFolderExpanded(folder, e.Key == Key.Right || (e.Key == Key.Enter && !folder.IsExpanded));
+            e.Handled = true;
+        }
+    }
+
+    private void SetFolderExpanded(ArchiveDirectoryRow folder, bool expanded)
+    {
+        if (!_listLocked && !IsArchiveBusy && _entryTree.SetExpanded(folder, expanded))
+        {
+            UpdateTreeProjection(folder);
         }
     }
 
     private async void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        _previewLoadCancellation?.Cancel();
-        if (_listLocked || IsArchiveBusy ||
-            NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
+        if (_updatingTree)
         {
+            return;
+        }
+
+        _previewLoadCancellation?.Cancel();
+        if (_listLocked || IsArchiveBusy)
+        {
+            return;
+        }
+        if (NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
+        {
+            ClearSelectedPreview();
             return;
         }
 
@@ -645,8 +739,23 @@ public partial class MainWindow : Window
 
     private async void OnListDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (_listLocked || IsArchiveBusy || NpkFileListBox.SelectedItem is not EntryRow row ||
-            row.Entry is null)
+        if (_listLocked || IsArchiveBusy)
+        {
+            return;
+        }
+
+        var source = e.Source as Visual;
+        if ((source as ListBoxItem ?? source?.FindAncestorOfType<ListBoxItem>())?.DataContext is ArchiveDirectoryRow folder)
+        {
+            if (source is not Button && source?.FindAncestorOfType<Button>() is null)
+            {
+                SetFolderExpanded(folder, !folder.IsExpanded);
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
         {
             return;
         }
@@ -669,18 +778,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        var item = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>();
-        if (item?.DataContext is EntryRow row && !NpkFileListBox.SelectedItems!.Contains(row))
+        var source = e.Source as Visual;
+        var item = source as ListBoxItem ?? source?.FindAncestorOfType<ListBoxItem>();
+        if (item?.DataContext is not (EntryRow or ArchiveDirectoryRow))
+        {
+            return;
+        }
+        var clicked = item.DataContext;
+        if (!NpkFileListBox.SelectedItems!.Contains(clicked))
         {
             NpkFileListBox.SelectedItems.Clear();
-            NpkFileListBox.SelectedItems.Add(row);
+            NpkFileListBox.SelectedItems.Add(clicked);
         }
-        ShowContextMenu(e);
+        ShowContextMenu();
     }
 
-    private void ShowContextMenu(PointerPressedEventArgs e)
+    private void ShowContextMenu()
     {
-        var rows = NpkFileListBox.SelectedItems?.OfType<EntryRow>().ToList() ?? [];
+        var selection = NpkFileListBox.SelectedItems?.Cast<object>().ToArray() ?? [];
+        var rows = _entryTree.SelectedFiles(selection);
         if (rows.Count == 0)
         {
             return;
@@ -716,39 +832,43 @@ public partial class MainWindow : Window
             menu.Items.Add(mp3);
         }
 
-        menu.Items.Add(new Separator());
-        foreach (var viewer in Preview.Viewers)
+        var files = selection.OfType<EntryRow>().ToList();
+        if (files.Count > 0)
         {
-            var viewerType = viewer.GetType();
-            var item = new MenuItem { Header = "Open in " + viewer.ViewerName };
-            item.Click += async (_, _) =>
+            menu.Items.Add(new Separator());
+            foreach (var viewer in Preview.Viewers)
             {
-                foreach (var row in rows)
+                var viewerType = viewer.GetType();
+                var item = new MenuItem { Header = "Open in " + viewer.ViewerName };
+                item.Click += async (_, _) =>
                 {
-                    if (IsArchiveBusy)
+                    foreach (var row in files)
                     {
-                        return;
-                    }
+                        if (IsArchiveBusy)
+                        {
+                            return;
+                        }
 
-                    var entry = await EnsureRowDataAsync(row);
-                    if (entry is not null && !IsArchiveBusy)
-                    {
-                        await OpenEntryWithAsync(entry, viewerType, activate: false);
+                        var entry = await EnsureRowDataAsync(row);
+                        if (entry is not null && !IsArchiveBusy)
+                        {
+                            await OpenEntryWithAsync(entry, viewerType, activate: false);
+                        }
                     }
-                }
-                if (_viewerWindows.TryGetValue(viewerType, out var window))
-                {
-                    window.Activate();
-                }
-            };
-            menu.Items.Add(item);
+                    if (_viewerWindows.TryGetValue(viewerType, out var window))
+                    {
+                        window.Activate();
+                    }
+                };
+                menu.Items.Add(item);
+            }
         }
 
-        if (rows.Count == 1)
+        if (selection is [EntryRow file])
         {
             menu.Items.Add(new Separator());
             var rename = new MenuItem { Header = "Rename" };
-            rename.Click += async (_, _) => await RenameAsync(rows[0]);
+            rename.Click += async (_, _) => await RenameAsync(file);
             menu.Items.Add(rename);
         }
 
@@ -814,14 +934,13 @@ public partial class MainWindow : Window
             return;
         }
         row.Entry.Filename = name;
-        row.DisplayName = NpkUtil.GetFilenameInConfig(
-            _config, row.Row, CurrentArchive!, true, row.Entry);
-        FilterAppliedRows();
+        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, CurrentArchive!.GetEntryInfo(row.Row), row.Entry);
+        RefreshVisibleRows();
     }
 
     private async Task ExtractAllAsync(bool visibleOnly)
     {
-        var rows = visibleOnly ? _visibleRows.ToList() : _allRows.ToList();
+        var rows = (visibleOnly ? _filteredRows : _allRows).ToList();
         await ExtractRowsAsync(rows, decoded: true);
     }
 
@@ -859,7 +978,7 @@ public partial class MainWindow : Window
         await (_archiveOperation = RunExportAsync(session, items, root, options, title));
         if (!_closingRequested)
         {
-            FilterAppliedRows();
+            RefreshVisibleRows();
         }
     }
 
@@ -1000,8 +1119,10 @@ public partial class MainWindow : Window
 
         Preview.Clear();
         Preview.Archive = null;
-        _visibleRows.Clear();
+        _entryTree.Reset();
+        _filteredRows.Clear();
         _allRows.Clear();
+        NpkFileListBox.ItemsSource = Array.Empty<object>();
         _currentRow = null;
         _wwiseIndex = null;
         Title = "NeoXtractor";
@@ -1117,7 +1238,7 @@ public partial class MainWindow : Window
         // Mirrors the Qt dialog: without an IDX package there is nothing to map,
         // and the event-hash row (with its .bin picker) would stay hidden because
         // the window only treats wwise.idx as Wwise-scoped.
-        if (_session is not { Reader: IdxWpkFile idxFile } session || string.IsNullOrEmpty(idxFile.IdxPath))
+        if (_session is not { Reader: IPathMappedArchive idxFile } session || string.IsNullOrEmpty(idxFile.IndexPath))
         {
             await ShowMessageAsync("ID5 Path Mapping",
                 "Open an IDX package first.", okOnly: true);
@@ -1141,10 +1262,10 @@ public partial class MainWindow : Window
         {
             _wwiseIndex = mapping;
         }
-        if (CurrentArchive is IdxWpkFile idx && _wwiseIndex is { } wwiseIndex)
+        if (CurrentArchive is IPathMappedArchive idx && _wwiseIndex is { } wwiseIndex)
         {
             var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
-            var isWwise = IsWwiseArchive(idx.IdxPath);
+            var isWwise = IsWwiseArchive(idx.IndexPath);
             await Task.Run(() =>
             {
                 // Only `wwise.idx` is expanded into individual media; other

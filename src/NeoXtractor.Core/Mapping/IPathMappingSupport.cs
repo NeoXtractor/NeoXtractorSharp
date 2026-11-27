@@ -1,4 +1,4 @@
-using NeoXtractor.Core.Wpk;
+using NeoXtractor.Core.Archives;
 
 namespace NeoXtractor.Core.Mapping;
 
@@ -11,7 +11,7 @@ namespace NeoXtractor.Core.Mapping;
 public interface IPathMappingSupport
 {
     /// <summary>Restores entry names in <paramref name="archive"/>; returns the number renamed.</summary>
-    int RestorePaths(IdxWpkFile archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null);
+    int RestorePaths(IPathMappedArchive archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null);
 
     /// <summary>Returns the available VFS name tables in base-to-hot order.</summary>
     IReadOnlyList<string> FindNameTables(string idxPath, bool requireItemTable);

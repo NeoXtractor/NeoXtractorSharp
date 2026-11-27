@@ -4,7 +4,7 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Gui.Views;
 
 namespace NeoXtractor.Gui.Viewers;

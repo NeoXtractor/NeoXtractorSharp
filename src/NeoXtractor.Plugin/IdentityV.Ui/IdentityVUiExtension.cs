@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Abstractions;
 
 namespace NeoXtractor.Plugin.IdentityV.Ui;
@@ -16,9 +15,9 @@ public sealed class IdentityVUiExtension : IGameUiExtension
     public string PathMappingMenuTitle => "ID5 Path Mapping...";
 
     public async Task<IWwiseMapping?> ShowPathMappingDialogAsync(
-        Window owner, IdxWpkFile archive, IWwiseMapping? existing)
+        Window owner, IPathMappedArchive archive, IWwiseMapping? existing)
     {
-        var window = new IdentityVPathMappingWindow(archive, archive.IdxPath, existing);
+        var window = new IdentityVPathMappingWindow(archive, archive.IndexPath, existing);
         return await window.ShowDialog<bool>(owner) ? window.Index : null;
     }
 }

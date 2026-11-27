@@ -27,28 +27,14 @@ public static class NpkUtil
             : $"{size:F2} {units[unitIndex]}";
     }
 
-    public static string GetFilenameInConfig(
-        GameConfig? config,
-        int index,
-        IArchiveReader file,
-        bool isLoaded,
-        ArchiveEntry? entry)
+    public static string GetFilenameInConfig(GameConfig? config, ArchiveEntryInfo index, ArchiveEntry? entry = null)
     {
-        if (index < 0 || index >= file.FileCount)
+        var signatureKey = $"0x{index.Signature:x}";
+        if (config is not null && config.EntrySignatureNameMap.TryGetValue(signatureKey, out var baseName))
         {
-            return string.Empty;
+            return entry is null ? baseName : $"{baseName}.{entry.Extension}";
         }
 
-        var entryIndex = file.GetEntryInfo(index);
-        var signatureKey = $"0x{entryIndex.Signature:x}";
-        if (config is not null &&
-            config.EntrySignatureNameMap.TryGetValue(signatureKey, out var baseName))
-        {
-            return isLoaded && entry is not null
-                ? $"{baseName}.{entry.Extension}"
-                : baseName;
-        }
-
-        return isLoaded && entry is not null ? entry.Filename : entryIndex.Filename;
+        return entry?.Filename ?? index.Filename;
     }
 }

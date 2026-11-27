@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Formats;
 
 namespace NeoXtractor.Core.Wpk;
 

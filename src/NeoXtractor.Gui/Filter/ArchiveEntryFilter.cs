@@ -1,6 +1,6 @@
 using System.Text;
 using NeoXtractor.Core.Archives;
-using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Gui.Models;
 
 namespace NeoXtractor.Gui.Filter;
@@ -59,8 +59,8 @@ public sealed class ArchiveEntryFilter
         }
 
         if (FilterString.Length > 0 &&
-            !row.DisplayName.ToLowerInvariant().Contains(FilterString.ToLowerInvariant(),
-                StringComparison.Ordinal))
+            !row.DisplayName.Contains(FilterString, StringComparison.OrdinalIgnoreCase) &&
+            !row.IndexedName.Contains(FilterString, StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

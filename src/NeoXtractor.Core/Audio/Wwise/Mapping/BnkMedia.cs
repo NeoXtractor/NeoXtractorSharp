@@ -1,12 +1,10 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
-using NeoXtractor.Core.Wpk;
+using NeoXtractor.Core.Formats;
 
 namespace NeoXtractor.Core.Audio.Wwise.Mapping;
 
@@ -23,16 +21,9 @@ public static class BnkMedia
 {
     private const string WwiseSidKey = "wwise_sid";
 
-    private sealed class ArchiveState
-    {
-        public Dictionary<StreamKey, int>? StreamIndex;
-    }
-
     private readonly record struct StreamKey(uint Total, ulong Lo, ulong Hi);
 
     private readonly record struct Digest(ulong Lo, ulong Hi);
-
-    private static readonly ConditionalWeakTable<IdxWpkFile, ArchiveState> States = [];
 
     /// <summary>Wwise media shortID of a bank-media entry, if it was expanded from a bank.</summary>
     public static uint? GetWwiseSid(ArchiveEntry entry) =>
@@ -58,26 +49,25 @@ public static class BnkMedia
 
 
     /// <summary>Replace every bank entry by one entry per embedded media.</summary>
-    public static int ExpandBanks(IdxWpkFile archive, WwiseEventIndex? wwiseIndex = null, bool dedupeMedia = true)
+    public static int ExpandBanks(IArchiveIndexEditor archive, WwiseEventIndex? wwiseIndex = null, bool dedupeMedia = true)
     {
-        var indices = archive.Indices;
-        var entries = archive.Entries;
-        if (indices.Count == 0)
+        var fileCount = archive.FileCount;
+        if (fileCount == 0)
         {
             return 0;
         }
 
         var plans = new Dictionary<int, List<(uint Sid, byte[] Payload)>>();
-        var seenMedia = new HashSet<(uint Sid, Digest Content)>();
+        var seenMedia = new HashSet<(int? StreamRow, uint Sid, Digest Content)>();
+        Dictionary<StreamKey, int>? streamIndex = null;
         var usedRows = new HashSet<int>();
         var droppedRows = new HashSet<int>();
         var expandedBanks = 0;
         long droppedBanks = 0;
 
-        var snapshot = indices.ToList();
-        for (var oldRow = 0; oldRow < snapshot.Count; oldRow++)
+        for (var oldRow = 0; oldRow < fileCount; oldRow++)
         {
-            if (!entries.TryGetValue(oldRow, out var entry))
+            if (archive.FindEntryById(oldRow) is not { } entry)
             {
                 continue;
             }
@@ -118,29 +108,25 @@ public static class BnkMedia
             }
 
             var plan = new List<(uint Sid, byte[] Payload)>();
-            foreach (var (rawSid, payload) in media)
+            foreach (var (sid, payload) in media)
             {
                 if (payload.Length == 0)
                 {
                     continue;
                 }
-                var sid = rawSid;
                 if (dedupeMedia)
                 {
-                    var stream = StreamCopy(archive, payload);
-                    if (stream is not null)
-                    {
-                        sid = stream.Value.Row >= 0 ? (uint)stream.Value.Row : sid;
-                    }
+                    var stream = StreamCopy(archive, payload, ref streamIndex);
                     var digest = ContentDigest(payload);
-                    if (!seenMedia.Add((sid, digest)))
+                    var identity = stream is { } match ? (match.Row, 0u, digest) : ((int?)null, sid, digest);
+                    if (!seenMedia.Add(identity))
                     {
                         continue;
                     }
-                    if (stream is not null)
+                    if (stream is { } existing)
                     {
-                        usedRows.Add(stream.Value.Row);
-                        plan.Add((sid, stream.Value.Data));
+                        usedRows.Add(existing.Row);
+                        plan.Add((sid, existing.Data));
                         expandedBanks++;
                         continue;
                     }
@@ -160,18 +146,16 @@ public static class BnkMedia
         // entries is only a header describing the shared data. Only the first is
         // kept as a media entry, the others are pure duplicates.
         var claimedDigests = new HashSet<Digest>();
-        var newIndices = new List<WpkIndexRecord>(snapshot.Count);
-        var newEntries = new Dictionary<int, ArchiveEntry>(snapshot.Count);
+        var newRows = new List<ArchiveIndexItem>(fileCount);
         int added = 0, dedupedStreams = 0, dropped = 0;
-        for (var oldRow = 0; oldRow < snapshot.Count; oldRow++)
+        for (var oldRow = 0; oldRow < fileCount; oldRow++)
         {
             if (plans.TryGetValue(oldRow, out var plan))
             {
                 foreach (var (sid, payload) in plan)
                 {
                     var wem = MakeWemEntry(sid, payload, wwiseIndex);
-                    newIndices.Add(WpkIndexRecord.FromSyntheticMedia(wem));
-                    newEntries[newIndices.Count - 1] = wem;
+                    newRows.Add(new ArchiveIndexItem(null, wem));
                     added++;
                 }
                 continue;
@@ -185,8 +169,9 @@ public static class BnkMedia
             {
                 continue;
             }
-            if (!entries.TryGetValue(oldRow, out var entry))
+            if (archive.FindEntryById(oldRow) is not { } entry)
             {
+                newRows.Add(new ArchiveIndexItem(oldRow, null));
                 continue;
             }
             // Payloads of real package entries may have been released after the
@@ -221,18 +206,17 @@ public static class BnkMedia
                     continue;
                 }
             }
-            newIndices.Add(snapshot[oldRow]);
-            newEntries[newIndices.Count - 1] = entry;
+            newRows.Add(new ArchiveIndexItem(oldRow, entry));
             if (reloaded)
             {
                 archive.ReleaseEntryData(oldRow);
             }
         }
 
-        archive.ReplaceIndexAndEntries(newIndices, newEntries);
+        archive.ReplaceIndex(newRows);
 
         Log.Info($"Wwise: expanded {expandedBanks} bank media, dropped {dropped} duplicate(s), " +
-                 $"{newIndices.Count} entries");
+                 $"{newRows.Count} entries");
         return added;
     }
 
@@ -256,20 +240,20 @@ public static class BnkMedia
     }
 
     /// <summary>Find the entry that already stores this media stream inside a bank.</summary>
-    private static (int Row, byte[] Data)? StreamCopy(IdxWpkFile archive, byte[] payload)
+    private static (int Row, byte[] Data)? StreamCopy(IArchiveReader archive, byte[] payload,
+        ref Dictionary<StreamKey, int>? index)
     {
-        var index = StreamMediaIndex(archive);
         var key = StreamKeyOf(payload);
-        if (key is null || !index.TryGetValue(key.Value, out var row))
+        if (key is null || !(index ??= BuildStreamMediaIndex(archive)).TryGetValue(key.Value, out var row))
         {
             return null;
         }
         try
         {
-            var data = archive.Entries.TryGetValue(row, out var entry) && entry.Data.Length > 0
+            var data = archive.FindEntryById(row) is { DataReleased: false } entry && entry.Data.Length > 0
                 ? entry.Data
-                : archive.LoadEntry(row).Data;
-            return data.Length > 0 ? (row, data) : null;
+                : archive.DecodeEntry(row).Data;
+            return data.AsSpan().SequenceEqual(payload) ? (row, data) : null;
         }
         catch (Exception)
         {
@@ -277,64 +261,29 @@ public static class BnkMedia
         }
     }
 
-    private static Dictionary<StreamKey, int> StreamMediaIndex(IdxWpkFile archive)
+    private static Dictionary<StreamKey, int> BuildStreamMediaIndex(IArchiveReader archive)
     {
-        var state = States.GetOrCreateValue(archive);
-        if (state.StreamIndex is not null)
-        {
-            return state.StreamIndex;
-        }
         var index = new Dictionary<StreamKey, int>();
-        for (var row = 0; row < archive.Indices.Count; row++)
+        for (var row = 0; row < archive.FileCount; row++)
         {
-            if (!archive.Entries.TryGetValue(row, out var entry))
+            if (archive.FindEntryById(row) is not { } entry)
             {
                 continue;
             }
-            var released = entry.DataReleased;
-            var data = entry.Data;
-            if (data.Length == 0 && !released)
+
+            try
             {
-                continue;
-            }
-            if (released)
-            {
-                try
+                var data = entry.DataReleased ? archive.DecodeEntry(row).Data : entry.Data;
+                if (StreamKeyOf(data) is { } key)
                 {
-                    data = archive.LoadEntry(row).Data;
-                }
-                catch (Exception)
-                {
-                    continue;
+                    index.TryAdd(key, row);
                 }
             }
-            if (data.Length < 76 || !data.AsSpan(0, 4).SequenceEqual("RIFF"u8))
+            catch (Exception exception)
             {
-                if (released)
-                {
-                    archive.ReleaseEntryData(row);
-                }
-                continue;
-            }
-            if (RiffTotal(data) != data.Length)
-            {
-                if (released)
-                {
-                    archive.ReleaseEntryData(row);
-                }
-                continue;
-            }
-            var key = StreamKeyOf(data);
-            if (key is not null)
-            {
-                index.TryAdd(key.Value, row);
-            }
-            if (released)
-            {
-                archive.ReleaseEntryData(row);
+                Log.Debug($"Could not index Wwise stream at row {row}: {exception.Message}");
             }
         }
-        state.StreamIndex = index;
         return index;
     }
 
@@ -375,26 +324,18 @@ public static class BnkMedia
 
 
     /// <summary>Rename expanded media entries to their event name.</summary>
-    public static int ApplyBankLabels(IdxWpkFile archive, WwiseEventIndex? wwiseIndex)
+    public static int ApplyBankLabels(IArchiveIndexEditor archive, WwiseEventIndex? wwiseIndex)
     {
         if (wwiseIndex is null)
         {
             return 0;
         }
-        var entries = archive.Entries;
-        if (entries.Count == 0)
-        {
-            return 0;
-        }
-
-        var rows = entries.Keys.ToList();
-        rows.Sort();
-        var usedNames = new HashSet<string>(StringComparer.Ordinal);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var renamed = 0;
-        foreach (var row in rows)
+        for (var row = 0; row < archive.FileCount; row++)
         {
-            var entry = entries[row];
-            if (!string.Equals(entry.Extension, "wem", StringComparison.OrdinalIgnoreCase))
+            if (archive.FindEntryById(row) is not { } entry ||
+                !string.Equals(entry.Extension, "wem", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -418,12 +359,12 @@ public static class BnkMedia
             var extension = Path.GetExtension(name);
             var candidate = name;
             var counter = 2;
-            while (usedNames.Contains(candidate.ToLowerInvariant()))
+            while (usedNames.Contains(candidate))
             {
                 candidate = $"{stem}_{counter:00}{extension}";
                 counter++;
             }
-            usedNames.Add(candidate.ToLowerInvariant());
+            usedNames.Add(candidate);
             if (!string.Equals(candidate, entry.Filename, StringComparison.Ordinal))
             {
                 entry.Filename = candidate;
@@ -438,20 +379,20 @@ public static class BnkMedia
     }
 
     /// <summary>Mount the banks stored in the package into a fresh event index.</summary>
-    public static int MountArchiveBanks(IdxWpkFile archive, WwiseEventIndex wwiseIndex)
+    public static int MountArchiveBanks(IArchiveReader archive, WwiseEventIndex wwiseIndex)
     {
         var started = Stopwatch.StartNew();
         var mounted = wwiseIndex.MountBanks(EnumerateBankData(archive));
-        Log.Info($"Wwise: scanned package banks for {Path.GetFileName(archive.IdxPath ?? "archive")} in {started.Elapsed.TotalMilliseconds:F1} ms");
+        Log.Info($"Wwise: scanned package banks for {Path.GetFileName(archive.FilePath)} in {started.Elapsed.TotalMilliseconds:F1} ms");
         return mounted;
     }
 
-    private static IEnumerable<byte[]> EnumerateBankData(IdxWpkFile archive)
+    private static IEnumerable<byte[]> EnumerateBankData(IArchiveReader archive)
     {
         int? previous = null;
-        for (var row = 0; row < archive.Indices.Count; row++)
+        for (var row = 0; row < archive.FileCount; row++)
         {
-            if (!archive.Entries.TryGetValue(row, out var entry))
+            if (archive.FindEntryById(row) is not { } entry)
             {
                 continue;
             }

@@ -1,6 +1,6 @@
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.VFSHashTable;
-using NeoXtractor.Core.Wpk;
+using NeoXtractor.Core.Archives;
 
 namespace NeoXtractor.Core.Mapping;
 
@@ -11,7 +11,7 @@ public static class VfsPathRestorer
     /// Renames matching rows and returns the number changed. Tables loaded later
     /// take precedence when more than one resolves the same stored MD5.
     /// </summary>
-    public static int Restore(IdxWpkFile archive, IEnumerable<string> tablePaths, IVfsPathIndex index)
+    public static int Restore(IArchiveIndexEditor archive, IEnumerable<string> tablePaths, IVfsPathIndex index)
     {
         var byMd5 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var tablePath in tablePaths)

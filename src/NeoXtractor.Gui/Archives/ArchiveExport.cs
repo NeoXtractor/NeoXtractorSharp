@@ -1,7 +1,6 @@
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Archives;

@@ -423,6 +423,15 @@ public sealed class NpkFile : IArchiveReader
         }
     }
 
+    private static byte[] DecompressEntry(byte[] data, CompressionType compression, uint originalLength) =>
+        compression.Value switch
+        {
+            CompressionType.Zlib => Decompression.ZlibDecompress(data, originalLength),
+            CompressionType.Lz4 => Decompression.Lz4Decompress(data, originalLength),
+            CompressionType.Zstandard => Decompression.ZstdDecompress(data),
+            _ => data,
+        };
+
     private void LoadEntryData(ArchiveEntry entry, IndexRecord record, Action<long, byte[]> readPayload)
     {
         entry.Data = new byte[entry.FileLength];
@@ -459,7 +468,7 @@ public sealed class NpkFile : IArchiveReader
                 }
                 else if (record.ZipFlag.Value == CompressionType.Lz4)
                 {
-                    entry.Data = Decompression.DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
+                    entry.Data = DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
                 }
             }
             catch
@@ -472,7 +481,7 @@ public sealed class NpkFile : IArchiveReader
         {
             try
             {
-                entry.Data = Decompression.DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
+                entry.Data = DecompressEntry(entry.Data, record.ZipFlag, record.FileOriginalLength);
             }
             catch
             {

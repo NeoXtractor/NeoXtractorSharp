@@ -2,14 +2,13 @@ using System.Text;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping;
 using NeoXtractor.Core.VFSHashTable;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Plugin.IdentityV;
 
 /// <summary>IDX path-restoration tables for Identity V (.thy/.thh + path_index.bin).</summary>
 public sealed class IdentityVPathMapping : IGameMappingSupport
 {
-    public int RestorePaths(IdxWpkFile archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null) =>
+    public int RestorePaths(IPathMappedArchive archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null) =>
         PathRestorer.RestoreArchivePaths(archive, thyPaths, pathIndexPath);
 
     public IReadOnlyList<string> FindNameTables(string idxPath, bool requireItemTable) =>

@@ -52,7 +52,7 @@
         </StackPanel>
 
         <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
-        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" PlaceholderText="Search by filename..." />
+        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" PlaceholderText="Search by name or path..." />
         <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
           <CheckBox x:Name="BinaryFilterCheckBox" Content="Binary Files" IsChecked="True" />
           <CheckBox Grid.Column="1" x:Name="TextFilterCheckBox" Content="Text Files" IsChecked="True" />
@@ -63,16 +63,31 @@
                   IsVisible="False" />
 
         <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="models:EntryRow">
-              <Grid ColumnDefinitions="20,*" Background="{Binding Background}">
-                <Path Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
+          <ListBox.DataTemplates>
+            <DataTemplate DataType="models:ArchiveDirectoryRow" x:DataType="models:ArchiveDirectoryRow">
+              <Grid ColumnDefinitions="22,20,*" Margin="{Binding Indent}" MinHeight="22">
+                <Button Padding="3" Background="Transparent" BorderThickness="0"
+                        AutomationProperties.Name="{Binding Name}" Click="OnFolderToggleClick">
+                  <Path Data="{Binding ExpanderIcon}" Fill="{DynamicResource TextBrush}" Width="11" Height="11" Stretch="Uniform" />
+                </Button>
+                <Path Grid.Column="1" Data="M1,4 L6,4 L8,6 L15,6 L15,14 L1,14 Z"
+                      Fill="{DynamicResource TextBrush}" Width="14" Height="14"
                       Stretch="Uniform" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" Foreground="{Binding Foreground}"
-                           FontSize="12" VerticalAlignment="Center" Margin="4,0,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding Name}" ToolTip.Tip="{Binding Path}" Foreground="{DynamicResource TextBrush}"
+                           FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0"
+                           TextTrimming="CharacterEllipsis" />
               </Grid>
             </DataTemplate>
-          </ListBox.ItemTemplate>
+            <DataTemplate DataType="models:EntryRow" x:DataType="models:EntryRow">
+              <Grid ColumnDefinitions="22,20,*" Background="{Binding Background}" Margin="{Binding TreeIndent}" MinHeight="22">
+                <Path Grid.Column="1" Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
+                      Stretch="Uniform" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding TreeName}" Foreground="{Binding Foreground}"
+                           FontSize="12" VerticalAlignment="Center" Margin="4,0,0,0"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.DataTemplates>
         </ListBox>
 
         <ProgressBar Grid.Row="7" x:Name="LoadingProgressBar" IsVisible="False" />

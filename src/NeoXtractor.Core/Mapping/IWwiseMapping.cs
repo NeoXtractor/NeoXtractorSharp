@@ -1,4 +1,4 @@
-using NeoXtractor.Core.Wpk;
+using NeoXtractor.Core.Archives;
 
 namespace NeoXtractor.Core.Mapping;
 
@@ -41,11 +41,11 @@ public interface IWwiseMapping
     /// <summary>Event label for an entry md5, when the tables resolved one.</summary>
     string? LabelForMd5(string md5Hex);
 
-    int MountArchiveBanks(IdxWpkFile archive);
+    int MountArchiveBanks(IArchiveReader archive);
 
-    int ExpandBanks(IdxWpkFile archive, bool dedupe);
+    int ExpandBanks(IArchiveIndexEditor archive, bool dedupe);
 
-    void ApplyBankLabels(IdxWpkFile archive);
+    void ApplyBankLabels(IArchiveIndexEditor archive);
 
     /// <summary>Rebuilds the hash index from an event list and saves it.</summary>
     int BuildAndSaveIndex(string eventsPath, string outPath);

@@ -3,7 +3,7 @@ using NeoXtractor.Core.Audio.Wwise.Mapping;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.VFSHashTable;
-using NeoXtractor.Core.Wpk;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping;
 
 namespace NeoXtractor.Plugin.IdentityV;
@@ -93,11 +93,11 @@ internal sealed class IdentityVWwiseMapping : IWwiseMapping
 
     public string? LabelForMd5(string md5Hex) => _index.LabelForMd5(md5Hex);
 
-    public int MountArchiveBanks(IdxWpkFile archive) => BnkMedia.MountArchiveBanks(archive, _index);
+    public int MountArchiveBanks(IArchiveReader archive) => BnkMedia.MountArchiveBanks(archive, _index);
 
-    public int ExpandBanks(IdxWpkFile archive, bool dedupe) => BnkMedia.ExpandBanks(archive, _index, dedupe);
+    public int ExpandBanks(IArchiveIndexEditor archive, bool dedupe) => BnkMedia.ExpandBanks(archive, _index, dedupe);
 
-    public void ApplyBankLabels(IdxWpkFile archive) => BnkMedia.ApplyBankLabels(archive, _index);
+    public void ApplyBankLabels(IArchiveIndexEditor archive) => BnkMedia.ApplyBankLabels(archive, _index);
 
     public void InvalidateHashIndex() => _index.InvalidateHashIndex();
 

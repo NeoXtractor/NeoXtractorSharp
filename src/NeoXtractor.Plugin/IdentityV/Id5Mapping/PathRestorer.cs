@@ -4,7 +4,6 @@ using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 using NeoXtractor.Core.Audio.Wwise.Mapping;
 using NeoXtractor.Core.Mapping;
-using Wpk = NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping;
 
@@ -162,12 +161,12 @@ public static class PathRestorer
     /// bundled path index. Returns the count of renamed rows.
     /// </summary>
     public static int RestoreArchivePaths(
-        Wpk.IdxWpkFile reader,
+        IPathMappedArchive reader,
         IReadOnlyList<string>? thyPaths = null,
         string? pathIndexPath = null)
     {
         var started = Stopwatch.StartNew();
-        var idxPath = reader.IdxPath;
+        var idxPath = reader.IndexPath;
         if (idxPath is null)
         {
             return 0;
@@ -201,7 +200,7 @@ public static class PathRestorer
     /// lib\anyio\from_thread.py). Those modules are absent from the THFB tables,
     /// so without this fallback their rows would stay md5-named.
     /// </summary>
-    private static int RestoreScriptBytecodePaths(Wpk.IdxWpkFile reader, string package)
+    private static int RestoreScriptBytecodePaths(IArchiveIndexEditor reader, string package)
     {
         var restored = 0;
         for (var position = 0; position < reader.FileCount; position++)

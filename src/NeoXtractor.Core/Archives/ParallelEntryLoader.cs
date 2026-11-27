@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 
 namespace NeoXtractor.Core.Archives;
 

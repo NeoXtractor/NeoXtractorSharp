@@ -1,6 +1,5 @@
 using Avalonia.Controls;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Gui.Abstractions;
 
@@ -21,6 +20,6 @@ public interface IGameUiExtension
     /// </summary>
     Task<IWwiseMapping?> ShowPathMappingDialogAsync(
         Window owner,
-        IdxWpkFile archive,
+        IPathMappedArchive archive,
         IWwiseMapping? existing);
 }

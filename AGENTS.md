@@ -78,7 +78,7 @@ directories such as `Common`, `Misc`, or `Helpers2`.
 | Directory         | Responsibility                                                                     |
 |-------------------|------------------------------------------------------------------------------------|
 | `Archives/`       | Cross-format archive abstractions, archive factory, and open options               |
-| `Npk/`            | NXPK/NPK/EXPK structures, indexes, reading, detection, and decryption              |
+| `Npk/`            | NXPK/NPK/EXPK structures, indexes, reading, and decryption              |
 | `Wpk/`            | IDX/WPK reading, path resolution, payload handling, and decryption                 |
 | `Audio/Wwise/`    | WEM/BNK reading and audio data conversion                                          |
 | `Images/`         | Texture data, block decoding, and image encoding                                   |
@@ -90,7 +90,7 @@ directories such as `Common`, `Misc`, or `Helpers2`.
 | `Mapping/`        | Game mapping contracts, VFS path restoration, and hashed archive-path lookup |
 | `VFSHashTable/`   | Shared THFB name and item table parsing                                            |
 | `Plugins/`        | Game plugin discovery, configuration, command, and self-test contracts |
-| `Formats/`        | Special-format processor registration, processing pipeline, and plugin loading     |
+| `Formats/`        | Resource detection, shared payload decompression, and format processor plugins     |
 | `Hashing/`        | Hash algorithm implementations                                                     |
 | `Infrastructure/` | Cross-domain infrastructure such as binary readers, logging, and build information |
 
@@ -110,6 +110,10 @@ bank and event mapping in `Audio/Wwise/Mapping/`.
   for materialized payloads. Container record layouts belong to the
   corresponding reader. [ArchiveFactory](src/NeoXtractor.Core/Archives/ArchiveFactory.cs)
   chooses the reader from the container magic.
+- VFS path restoration and Wwise media expansion use
+  `IArchiveIndexEditor`. The reader keeps its format-specific records
+  when a workflow reorders the index, and owns records for synthetic
+  entries. Desktop mapping extensions consume `IPathMappedArchive`.
 - Cocos dependency reads use `IArchiveReader`. The resolver can borrow
   cached bytes or decode a transient entry. Hashed path lookup is a
   reader capability. IDX/WPK uses the selected game's VFS name tables
@@ -258,7 +262,10 @@ extracted incrementally include:
 - Export workflows and progress reporting;
 - Viewer creation, reuse, and closing;
 - Wwise index/path-mapping UI coordination;
-- Filtering and list presentation state.
+- Filtering and list presentation state. The archive list projects
+  the matching file rows into expandable folders using indexed paths.
+  Collapse affects presentation and selection. Filtered export uses the
+  matching file rows regardless of folder expansion.
 
 Before extracting a responsibility, define state ownership, thread
 boundaries, and resource-disposal responsibilities. Do not split classes

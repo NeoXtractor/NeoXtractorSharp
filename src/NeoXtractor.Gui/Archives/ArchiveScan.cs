@@ -1,7 +1,5 @@
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Mapping;
-using NeoXtractor.Core.Npk;
-using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Filter;
 
 namespace NeoXtractor.Gui.Archives;
@@ -55,7 +53,7 @@ internal static class ArchiveScan
     }
 
     public static IWwiseMapping? LoadWwiseMapping(
-        IdxWpkFile archive, string path, bool dedupeMedia, CancellationToken cancellationToken)
+        IPathMappedArchive archive, string path, bool dedupeMedia, CancellationToken cancellationToken)
     {
         var mapping = PathMapping.Resolve(archive.GameId)?.CreateWwiseMapping();
         if (mapping is null)
