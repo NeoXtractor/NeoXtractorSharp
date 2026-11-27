@@ -12,11 +12,16 @@ namespace NeoXtractor.Core.Npk;
 /// </summary>
 public sealed class NpkFile : IArchiveReader
 {
+    private const int HeaderSize = 24;
+    private const int ShortRecordSize = 28;
+    private const int LongRecordSize = 32;
+    private const int RecordFieldsSize = 24;
+
     private readonly FileStream _stream;
     private readonly Lock _statefulDecodeGate = new();
-    private byte[]?[] _nxfnFiles;
     private Arc4? _arcKey;
     private ExpkKeyGenerator? _keyGenerator;
+    private bool _hasNameTable;
     private bool _disposed;
 
     public NpkFileType FileType { get; private set; }
@@ -29,7 +34,7 @@ public sealed class NpkFile : IArchiveReader
 
     public uint HashMode { get; private set; }
 
-    public uint IndexOffset { get; private set; }
+    public long IndexOffset { get; private set; }
 
     public int InfoSize { get; private set; }
 
@@ -58,7 +63,6 @@ public sealed class NpkFile : IArchiveReader
     {
         FilePath = filePath;
         Options = options ?? new NpkReadOptions();
-        _nxfnFiles = [];
 
         Log.Info($"Opening NPK file: {filePath}");
 
@@ -98,200 +102,244 @@ public sealed class NpkFile : IArchiveReader
 
         Log.Debug($"NPK type: {FileType}");
 
-        FileCount = (int)BinaryReaderEx.ReadUInt32(_stream);
+        var count = BinaryReaderEx.ReadUInt32(_stream);
+        if (count > int.MaxValue)
+        {
+            throw new InvalidDataException($"NPK entry count exceeds the supported range: {count}.");
+        }
+        FileCount = (int)count;
         Var1 = BinaryReaderEx.ReadUInt32(_stream);
-        EncryptMode = BinaryReaderEx.ReadUInt32(_stream);
+        var flags = BinaryReaderEx.ReadUInt32(_stream);
+        EncryptMode = flags & 0xFF;
+        _hasNameTable = (flags & 0x100) != 0;
         HashMode = BinaryReaderEx.ReadUInt32(_stream);
-        IndexOffset = BinaryReaderEx.ReadUInt32(_stream);
+        var offsetLow = BinaryReaderEx.ReadUInt32(_stream);
+
+        // In the v1 layout, the header stores the index position in two words.
+        var offset = ((ulong)Var1 << 32) | offsetLow;
+        if (Var1 == 1 && _stream.Length < (1L << 32))
+        {
+            // Retain the old EOF-relative lookup for small NeoX 2.0 packages.
+            InfoSize = Options.InfoSize ?? (_hasNameTable || HashMode == 2 ? ShortRecordSize : LongRecordSize);
+            IndexOffset = _stream.Length - (long)FileCount * InfoSize;
+        }
+        else
+        {
+            if (offset > (ulong)_stream.Length || (FileCount > 0 && offset < HeaderSize))
+            {
+                throw new InvalidDataException($"NPK index offset 0x{offset:X} is outside the file.");
+            }
+            IndexOffset = (long)offset;
+            InfoSize = Options.InfoSize ?? DetermineInfoSize();
+        }
+
+        var indexLength = (long)FileCount * InfoSize;
+        if (FileCount > 0 && (InfoSize is not (ShortRecordSize or LongRecordSize)
+            || IndexOffset < HeaderSize || indexLength > _stream.Length - IndexOffset
+            || indexLength > Array.MaxLength))
+        {
+            throw new InvalidDataException(
+                $"Invalid NPK index range: {FileCount} records of {InfoSize} bytes at 0x{IndexOffset:X}.");
+        }
 
         Log.Info($"NPK entry count: {FileCount}");
-        Log.Info($"NPK unknown var: {Var1}");
+        Log.Info($"NPK header word at 0x08: {Var1}");
         Log.Info($"NPK encryption mode: {EncryptMode}");
         Log.Info($"NPK hash mode: {HashMode}");
         Log.Info($"NPK index offset: 0x{IndexOffset:X}");
 
-        InfoSize = Options.InfoSize ?? DetermineInfoSize();
-
         Log.Debug($"NPK index entry size: {InfoSize}");
-
-        _nxfnFiles = null!;
-        if (HashMode == 2)
-        {
-            _stream.Seek(IndexOffset + FileCount * InfoSize, SeekOrigin.Begin);
-            _nxfnFiles = ReadNullSeparated(_stream);
-        }
-        else if (HashMode == 3)
-        {
-            _arcKey = new Arc4("61ea476e-8201-11e5-864b-fcaa147137b7");
-        }
-        else if (EncryptMode == 256)
-        {
-            _nxfnFiles = ReadNameTable(IndexOffset + FileCount * InfoSize);
-        }
-    }
-
-    /// <summary>
-    /// Reads the name table that follows the index. Older packages store a
-    /// 16-byte block followed by null-separated UTF-8 names; 2026-era packages
-    /// use an "NXFN" header (version + compressed/decompressed sizes) followed
-    /// by a zlib stream of the same null-separated names.
-    /// </summary>
-    private byte[]?[] ReadNameTable(long offset)
-    {
-        _stream.Seek(offset, SeekOrigin.Begin);
-        var header = new byte[16];
-        var read = _stream.Read(header, 0, header.Length);
-        if (read == header.Length && header.AsSpan(0, 4).SequenceEqual("NXFN"u8))
-        {
-            try
-            {
-                using var zlib = new ZLibStream(_stream, CompressionMode.Decompress, leaveOpen: true);
-                using var raw = new MemoryStream();
-                zlib.CopyTo(raw);
-                return ReadNullSeparated(new MemoryStream(raw.ToArray()));
-            }
-            catch (InvalidDataException exception)
-            {
-                Log.Warning($"NXFN name table is not a valid zlib stream: {exception.Message}");
-            }
-        }
-
-        _stream.Seek(offset + 16, SeekOrigin.Begin);
-        return ReadNullSeparated(_stream);
-    }
-
-    private static byte[]?[] ReadNullSeparated(Stream stream)
-    {
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        var all = ms.ToArray();
-        var parts = new List<byte[]>();
-        var start = 0;
-        for (var i = 0; i <= all.Length; i++)
-        {
-            if (i == all.Length || all[i] == 0)
-            {
-                if (i > start)
-                {
-                    parts.Add(all[start..i]);
-                }
-                start = i + 1;
-            }
-        }
-        return parts.Cast<byte[]?>().ToArray();
     }
 
     private int DetermineInfoSize()
     {
-        if (EncryptMode == 256 || HashMode == 2)
+        if (_hasNameTable || HashMode == 2)
         {
-            return 0x1C; // 28 bytes
+            return ShortRecordSize;
         }
-        if (Var1 == 1)
+        if (FileCount == 0)
         {
-            return 0x20;
+            return 0;
         }
 
-        var currentPos = _stream.Position;
-        _stream.Seek(IndexOffset, SeekOrigin.Begin);
-        var indexStart = _stream.Position;
-        var indexEnd = _stream.Length;
-        _stream.Seek(currentPos, SeekOrigin.Begin);
+        var size = (_stream.Length - IndexOffset) / FileCount;
+        if (size is not (ShortRecordSize or LongRecordSize))
+        {
+            throw new InvalidDataException($"Unsupported NPK index record size: {size} bytes.");
+        }
+        return (int)size;
+    }
 
-        // The total size of the index divided by number of files gives us the entry size.
-        return (int)((indexEnd - indexStart) / FileCount);
+    private string[] ReadEntryNames(long offset)
+    {
+        if (!_hasNameTable && HashMode != 2)
+        {
+            return [];
+        }
+
+        _stream.Position = offset;
+        if (!_hasNameTable)
+        {
+            return ReadLegacyNames();
+        }
+
+        // NXFN contains either raw names or a zlib stream, both with declared lengths.
+        Span<byte> header = stackalloc byte[16];
+        if (_stream.Length - offset < header.Length)
+        {
+            return [];
+        }
+        _stream.ReadExactly(header);
+        if (!header[..4].SequenceEqual("NXFN"u8))
+        {
+            return ReadLegacyNames();
+        }
+
+        var compression = BinaryPrimitives.ReadUInt16LittleEndian(header[6..]);
+        var storedLength = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+        var decodedLength = BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
+        if (header[4] != 0 || compression > 1
+            || storedLength > _stream.Length - _stream.Position
+            || storedLength > Array.MaxLength || decodedLength > Array.MaxLength
+            || (compression == 0 && storedLength != decodedLength))
+        {
+            return [];
+        }
+
+        var stored = new byte[storedLength];
+        _stream.ReadExactly(stored);
+        if (compression == 0)
+        {
+            return SplitNames(stored);
+        }
+
+        try
+        {
+            using var input = new MemoryStream(stored);
+            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
+            using var decoded = new MemoryStream();
+            Span<byte> buffer = stackalloc byte[4096];
+            var remaining = (int)decodedLength;
+            while (remaining > 0)
+            {
+                var chunk = buffer[..Math.Min(remaining, buffer.Length)];
+                zlib.ReadExactly(chunk);
+                decoded.Write(chunk);
+                remaining -= chunk.Length;
+            }
+            return zlib.ReadByte() == -1
+                ? SplitNames(decoded.GetBuffer().AsSpan(0, (int)decoded.Length))
+                : [];
+        }
+        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        {
+            Log.Warning($"Could not decode NPK name table: {exception.Message}");
+            return [];
+        }
+    }
+
+    private string[] ReadLegacyNames()
+    {
+        var remaining = _stream.Length - _stream.Position;
+        if (remaining > Array.MaxLength)
+        {
+            throw new InvalidDataException("NPK name table exceeds the supported size.");
+        }
+
+        var data = new byte[(int)remaining];
+        _stream.ReadExactly(data);
+        return SplitNames(data);
+    }
+
+    private static string[] SplitNames(ReadOnlySpan<byte> data)
+    {
+        var names = new List<string>();
+        foreach (var range in data.Split((byte)0))
+        {
+            var name = data[range];
+            if (!name.IsEmpty)
+            {
+                names.Add(Encoding.UTF8.GetString(name));
+            }
+        }
+        return names.ToArray();
     }
 
     private void ReadIndices()
     {
-        _indices.Clear();
-
-        _stream.Seek(IndexOffset, SeekOrigin.Begin);
-        if (Var1 == 1)
+        if (FileCount == 0)
         {
-            _stream.Seek(-(long)InfoSize * FileCount, SeekOrigin.End);
+            return;
         }
 
         var indexData = new byte[FileCount * InfoSize];
+        _stream.Position = IndexOffset;
         _stream.ReadExactly(indexData);
-
         if (FileType == NpkFileType.Expk)
         {
             _keyGenerator = new ExpkKeyGenerator();
             indexData = _keyGenerator.Decrypt(indexData);
         }
-        if (HashMode == 3 && _arcKey is not null)
+        if (HashMode == 3)
         {
+            _arcKey = new Arc4("61ea476e-8201-11e5-864b-fcaa147137b7");
             indexData = _arcKey.Decrypt(indexData);
         }
         if (EncryptMode == 3)
         {
-            indexData = EggParty.DecryptIndex(indexData);
+            indexData = EggParty.DecryptIndex(indexData, IsValidEggPartyIndex);
         }
 
-        using var buf = new MemoryStream(indexData);
+        var names = ReadEntryNames(IndexOffset + indexData.Length);
         for (var i = 0; i < FileCount; i++)
         {
-            var index = new IndexRecord();
-
-            if (InfoSize == 28)
+            var record = indexData.AsSpan(i * InfoSize, InfoSize);
+            var fields = record[^RecordFieldsSize..];
+            // The flags are separate bytes. The last byte extends the payload offset.
+            var zipFlag = fields[20] == 5 ? CompressionType.Lz4 : fields[20];
+            var encryptFlag = fields[22] == 3 ? DecryptionType.AdvancedXor : fields[22];
+            var index = new IndexRecord
             {
-                // 32-bit file signature
-                index.FileSignature = BinaryReaderEx.ReadUInt32(buf);
-            }
-            else if (InfoSize == 32)
-            {
-                // 64-bit file signature (NeoX 2.0)
-                index.FileSignature = BinaryReaderEx.ReadUInt64(buf);
-            }
-
-            index.FileOffset = BinaryReaderEx.ReadUInt32(buf);
-            index.FileLength = BinaryReaderEx.ReadUInt32(buf);
-            index.FileOriginalLength = BinaryReaderEx.ReadUInt32(buf);
-            BinaryReaderEx.ReadUInt32(buf); // compressed CRC
-            index.Crc = BinaryReaderEx.ReadUInt32(buf);
-
-            var zipFlag = BinaryReaderEx.ReadUInt16(buf);
-            if (zipFlag == 5)
-            {
-                // Still LZ4
-                zipFlag = 2;
-            }
-            index.ZipFlag = new CompressionType(zipFlag);
-
-            var encryptFlag = BinaryReaderEx.ReadUInt16(buf);
-            if (encryptFlag == 3)
-            {
-                // Still Advanced XOR
-                encryptFlag = 2;
-            }
-            index.EncryptFlag = new DecryptionType(encryptFlag);
-
-            // Store file structure name if available
-            var fileStructure = _nxfnFiles is not null && i < _nxfnFiles.Length ? _nxfnFiles[i] : null;
+                FileSignature = ReadFileSignature(record),
+                FileOffset = ReadFileOffset(fields),
+                FileLength = BinaryPrimitives.ReadUInt32LittleEndian(fields[4..]),
+                FileOriginalLength = BinaryPrimitives.ReadUInt32LittleEndian(fields[8..]),
+                Crc = BinaryPrimitives.ReadUInt32LittleEndian(fields[16..]),
+                ZipFlag = new CompressionType(zipFlag),
+                EncryptFlag = new DecryptionType(encryptFlag),
+            };
+            index.Filename = i < names.Length ? names[i] : $"0x{index.FileSignature:x}";
 
             Log.Debug($"Index {i}: {index.GetInfo()}");
-
-            // Generate a filename
-            if (fileStructure is not null)
-            {
-                try
-                {
-                    index.Filename = System.Text.Encoding.UTF8.GetString(fileStructure);
-                }
-                catch (DecoderFallbackException)
-                {
-                    index.Filename = $"0x{index.FileSignature:x}";
-                }
-            }
-            else
-            {
-                index.Filename = $"0x{index.FileSignature:x}";
-            }
-
             _indices.Add(index);
         }
     }
+
+    private bool IsValidEggPartyIndex(byte[] data)
+    {
+        ulong previousSignature = 0;
+        for (var i = 0; i < FileCount; i++)
+        {
+            var record = data.AsSpan(i * InfoSize, InfoSize);
+            var fields = record[^RecordFieldsSize..];
+            var signature = ReadFileSignature(record);
+            var offset = ReadFileOffset(fields);
+            var length = BinaryPrimitives.ReadUInt32LittleEndian(fields[4..]);
+            if (signature < previousSignature || offset > IndexOffset || length > IndexOffset - offset)
+            {
+                return false;
+            }
+            previousSignature = signature;
+        }
+        return true;
+    }
+
+    private static ulong ReadFileSignature(ReadOnlySpan<byte> record) => record.Length == LongRecordSize
+        ? BinaryPrimitives.ReadUInt64LittleEndian(record)
+        : BinaryPrimitives.ReadUInt32LittleEndian(record);
+
+    private static long ReadFileOffset(ReadOnlySpan<byte> fields) =>
+        ((long)fields[23] << 32) | BinaryPrimitives.ReadUInt32LittleEndian(fields);
 
     public bool IsEntryLoaded(int index) => _entries.ContainsKey(index);
 
@@ -434,6 +482,16 @@ public sealed class NpkFile : IArchiveReader
 
     private void LoadEntryData(ArchiveEntry entry, IndexRecord record, Action<long, byte[]> readPayload)
     {
+        if (entry.FileOffset > _stream.Length || entry.FileLength > _stream.Length - entry.FileOffset)
+        {
+            throw new InvalidDataException(
+                $"NPK entry {entry.Filename} exceeds the file range at 0x{entry.FileOffset:X}.");
+        }
+        if (entry.FileLength > Array.MaxLength)
+        {
+            throw new InvalidDataException($"NPK entry {entry.Filename} exceeds the supported payload size.");
+        }
+
         entry.Data = new byte[entry.FileLength];
         readPayload(entry.FileOffset, entry.Data);
 

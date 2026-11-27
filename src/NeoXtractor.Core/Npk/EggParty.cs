@@ -92,21 +92,42 @@ public static class EggParty
         10,
     ];
 
-    /// <summary>
-    /// Decrypt 16-byte blocks; a trailing block shorter than 16 bytes is kept as is
-    /// (decrypt_eggparty_index).
-    /// </summary>
-    public static byte[] DecryptIndex(ReadOnlySpan<byte> indexData)
+    // Alternate mode-3 key used by the Windows EggParty samples.
+    // Expanded from the second raw key in the Python reference.
+    private static readonly uint[] AlternateEggPartyRoundKeys =
+    [
+        4094850923, 2497917986, 39900930, 2329885178,
+        1264912973, 3831885046, 1574803919, 1462268717,
+        252762695, 2936071867, 3115873593, 183888610,
+        3336237796, 2685418748, 381195138, 3008208859,
+        2024611831, 1724567064, 3064508286, 2784300121,
+        2192854106, 510120431, 3496108390, 324903719,
+        1883457970, 2631114165, 3456479369, 3275735617,
+        2024489903, 3968914439, 1389767996, 221934280,
+        1663943377, 2486933416, 3192322363, 1609326580,
+        3628815080, 4145436025, 712863379, 3786057423,
+        3283104902, 789434900, 3417105379, 2069984743,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        10,
+    ];
+
+    internal static byte[] DecryptIndex(ReadOnlySpan<byte> indexData, Func<byte[], bool> isValidIndex)
     {
         var buffer = indexData.ToArray();
-        var blockCount = buffer.Length >> 4;
-        for (var blockIndex = 0; blockIndex < blockCount; blockIndex++)
+        foreach (var key in new[] { EggPartyRoundKeys, AlternateEggPartyRoundKeys })
         {
-            var offset = blockIndex * 16;
-            var decrypted = DecryptMode3Block(buffer[offset..(offset + 16)], EggPartyRoundKeys);
-            Array.Copy(decrypted, 0, buffer, offset, 16);
+            // Full blocks are encrypted. A trailing partial block stays unchanged.
+            for (var offset = 0; offset + 16 <= buffer.Length; offset += 16)
+            {
+                var decrypted = DecryptMode3Block(indexData.Slice(offset, 16).ToArray(), key);
+                decrypted.CopyTo(buffer, offset);
+            }
+            if (isValidIndex(buffer))
+            {
+                return buffer;
+            }
         }
-        return buffer;
+        throw new InvalidDataException("No known EggParty key produced a valid NPK index.");
     }
 }
 

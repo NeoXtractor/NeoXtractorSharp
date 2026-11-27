@@ -3,7 +3,7 @@ namespace NeoXtractor.Core.Archives;
 internal abstract class ArchiveIndexRecord
 {
     public ulong FileSignature { get; set; }
-    public uint FileOffset { get; set; }
+    public long FileOffset { get; set; }
     public uint FileLength { get; set; }
     public uint FileOriginalLength { get; set; }
     public string Filename { get; set; } = string.Empty;
