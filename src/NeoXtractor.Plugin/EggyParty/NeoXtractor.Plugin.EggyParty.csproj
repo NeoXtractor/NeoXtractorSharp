@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NeoXtractor.Plugin.EggyParty</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Data/ScriptPaths.json" LogicalName="EggyParty.ScriptPaths.json" />
+  </ItemGroup>
+</Project>

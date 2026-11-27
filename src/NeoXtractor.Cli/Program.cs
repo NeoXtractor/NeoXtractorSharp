@@ -102,6 +102,7 @@ internal static class Program
               neoxtractor-cli --version
 
             Options:
+              --game <id>         Use the configuration provided by an installed game plugin
               --config <json>     Game config JSON (XOR/AES keys, name map)
               --xor-key <uint>    Override BASIC_XOR decryption key
               --info-size <int>   Override index entry size (28 or 32)
@@ -185,21 +186,14 @@ internal static class Program
             {
                 throw new ArgumentException($"unknown game plugin: {gameId}");
             }
-            var gameConfig = plugin.CreateConfig();
-            if (gameConfig.ReadOptions is not null)
-            {
-                readOptions = gameConfig.ReadOptions with { };
-            }
+            readOptions = plugin.CreateConfig().CreateNpkReadOptions();
             Log.Info($"Game plugin: {plugin.GameId} ({plugin.DisplayName})");
         }
 
         if (options.TryGetValue("config", out var configPath))
         {
             var config = GameConfig.FromFile(configPath);
-            if (config.ReadOptions is not null)
-            {
-                readOptions = config.ReadOptions with { };
-            }
+            readOptions = config.CreateNpkReadOptions(readOptions);
         }
 
         if (options.TryGetValue("xor-key", out var xorKey) && uint.TryParse(xorKey, out var key))
@@ -597,11 +591,10 @@ internal static class Program
         Check("expk.decrypt", expk.GetProperty("output").GetString()!,
             Convert.ToHexString(new ExpkKeyGenerator().Decrypt(expkInput)));
 
-        var egg = root.GetProperty("eggparty");
-        var eggInput = Convert.FromHexString(egg.GetProperty("input").GetString()!);
-        var roundKeys = EggPartyTestKeys();
-        Check("eggparty.decrypt_mode3_block", egg.GetProperty("output").GetString()!,
-            Convert.ToHexString(EggParty.DecryptMode3Block(eggInput, roundKeys)));
+        foreach (var plugin in GamePlugins.Installed)
+        {
+            plugin.SelfTest?.RunSharedVectors(root, Check);
+        }
 
         foreach (var item in root.GetProperty("xor").EnumerateArray())
         {
@@ -1002,7 +995,7 @@ internal static class Program
                     actual = $"EXCEPTION: {exception.Message}";
                 }
 
-                check($"id5.{kind}({name})", expected, actual);
+                check($"{plugin.GameId}.{kind}({name})", expected, actual);
             }
         }
     }
@@ -1033,18 +1026,6 @@ internal static class Program
             check($"xmlconverter.convert({name})", expected, actual);
         }
     }
-
-    private static uint[] EggPartyTestKeys() =>
-    [
-        1466294906, 1460669224, 2458039086, 3599020919, 687260292, 2570908058,
-        1885258245, 245923009, 1693573352, 2982818590, 3915527071, 2130099908,
-        448182585, 3577467894, 1487405185, 2543095131, 909181480, 3482151631,
-        2375275383, 3476852186, 4146422541, 4189874407, 1109309880, 1118789293,
-        1149249532, 244911082, 3148009823, 11659029, 2003874988, 1243163670,
-        3040598709, 3138598474, 3914532381, 1030330554, 4280481443, 237563135,
-        1147416806, 3560611495, 3259723289, 4043971164, 2557374349, 813845727,
-        4047979994, 2489865706, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10,
-    ];
 
     private static string? FindVectorsFile()
     {

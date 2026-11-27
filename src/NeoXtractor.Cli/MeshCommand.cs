@@ -1,7 +1,7 @@
-using System.Text;
 using System.Text.Json;
 using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Mesh.Formats;
+using NeoXtractor.Core.Plugins;
 
 namespace NeoXtractor.Cli;
 
@@ -93,7 +93,7 @@ internal static class MeshCommand
                 {
                     "parse" => ParseActual(input),
                     "convert" => ConvertActual(input, item.GetProperty("format").GetString()!),
-                    "layout" => LayoutActual(input, item),
+                    "layout" => RunPluginLayout(item),
                     _ => throw new ArgumentException($"unknown vector kind: {kind}"),
                 };
                 check(name, expected, actual);
@@ -118,115 +118,16 @@ internal static class MeshCommand
         return Convert.ToHexString(MeshConverter.Convert(mesh, format)).ToLowerInvariant();
     }
 
-    private static string LayoutActual(byte[] input, JsonElement item)
+    private static string RunPluginLayout(JsonElement item)
     {
-        var operation = item.GetProperty("op").GetString()!;
-        var builder = new StringBuilder();
-        switch (operation)
+        foreach (var plugin in GamePlugins.Installed)
         {
-            case "decode_positions":
+            if (plugin.SelfTest is { } selfTest && selfTest.TryRun("layout", item, out var result))
             {
-                var positions = EggPartyLayout.DecodePositions(input, item.GetProperty("vertex_count").GetInt32());
-                AppendDoubleMatrix(builder, positions);
-                return builder.ToString();
+                return result;
             }
-
-            case "decode_faces":
-            {
-                var faces = EggPartyLayout.DecodeFaces(input, item.GetProperty("face_count").GetInt32());
-                AppendIntMatrix(builder, faces);
-                return builder.ToString();
-            }
-
-            case "decode_uv":
-            {
-                var uv = EggPartyLayout.DecodeUv(input, item.GetProperty("count").GetInt32());
-                if (uv is null)
-                {
-                    return "null";
-                }
-
-                AppendDoubleMatrix(builder, uv);
-                return builder.ToString();
-            }
-
-            case "bits_to_int":
-            {
-                var vertexCount = item.GetProperty("vertex_count").GetInt32();
-                var bits = EggPartyLayout.UnpackRecords(input, vertexCount);
-                var values = EggPartyLayout.BitsToInt(bits, 64);
-                builder.Append('[');
-                for (var i = 0; i < values.Length; i++)
-                {
-                    if (i > 0)
-                    {
-                        builder.Append(',');
-                    }
-
-                    builder.Append(values[i]);
-                }
-
-                builder.Append(']');
-                return builder.ToString();
-            }
-
-            default:
-                throw new ArgumentException($"unknown layout operation: {operation}");
         }
-    }
-
-    private static void AppendDoubleMatrix(StringBuilder builder, double[,] values)
-    {
-        builder.Append('[');
-        for (var row = 0; row < values.GetLength(0); row++)
-        {
-            if (row > 0)
-            {
-                builder.Append(',');
-            }
-
-            builder.Append('[');
-            for (var column = 0; column < values.GetLength(1); column++)
-            {
-                if (column > 0)
-                {
-                    builder.Append(',');
-                }
-
-                builder.Append(PyFloat.ReprJson(values[row, column]));
-            }
-
-            builder.Append(']');
-        }
-
-        builder.Append(']');
-    }
-
-    private static void AppendIntMatrix(StringBuilder builder, int[,] values)
-    {
-        builder.Append('[');
-        for (var row = 0; row < values.GetLength(0); row++)
-        {
-            if (row > 0)
-            {
-                builder.Append(',');
-            }
-
-            builder.Append('[');
-            for (var column = 0; column < values.GetLength(1); column++)
-            {
-                if (column > 0)
-                {
-                    builder.Append(',');
-                }
-
-                builder.Append(values[row, column]);
-            }
-
-            builder.Append(']');
-        }
-
-        builder.Append(']');
+        throw new InvalidDataException("No installed plugin handled the mesh layout vector.");
     }
 
     private static void PrintInfo(MeshData mesh)

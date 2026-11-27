@@ -4,6 +4,7 @@
   <Project Path="src/NeoXtractor.Gui/NeoXtractor.Gui.csproj" />
   <Project Path="src/NeoXtractor.Gui.Abstractions/NeoXtractor.Gui.Abstractions.csproj" />
   <Folder Name="/Plugins/">
+    <Project Path="src/NeoXtractor.Plugin/EggyParty/NeoXtractor.Plugin.EggyParty.csproj" />
     <Project Path="src/NeoXtractor.Plugin/Generic/NeoXtractor.Plugin.Generic.csproj" />
     <Project Path="src/NeoXtractor.Plugin/IdentityV/NeoXtractor.Plugin.IdentityV.csproj" />
     <Project Path="src/NeoXtractor.Plugin/Hpma/NeoXtractor.Plugin.Hpma.csproj" />

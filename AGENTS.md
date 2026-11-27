@@ -56,7 +56,7 @@ The GUI uses Avalonia, with OpenGL and LibVLC in the viewer stack.
 | `src/NeoXtractor.Cli` | Command-line startup, arguments, command dispatch, and batch workflows | Core |
 | `src/NeoXtractor.Gui` | Desktop startup, archive sessions, settings, themes, and resource viewers | Core, Gui.Abstractions |
 | `src/NeoXtractor.Gui.Abstractions` | `IGameUiExtension` and desktop-facing contracts | Core, with Avalonia as a package dependency |
-| `src/NeoXtractor.Plugin/{Generic,Hpma,IdentityV,InflaNew,OmyOmrc,Smc,Wj}` | Seven headless game plugins: game definitions, config defaults, and supported game-specific extensions | Core, inherited from the plugin build props |
+| `src/NeoXtractor.Plugin/{EggyParty,Generic,Hpma,IdentityV,InflaNew,OmyOmrc,Smc,Wj}` | Eight headless game plugins: game definitions, config defaults, and supported game-specific extensions | Core, inherited from the plugin build props |
 | `src/NeoXtractor.Plugin/IdentityV.Ui` | Identity V desktop extension and path-mapping UI | IdentityV, Gui.Abstractions, and the inherited Core reference |
 
 Both hosts use `ReferenceOutputAssembly=false` for build-order
@@ -143,7 +143,7 @@ bank and event mapping in `Audio/Wwise/Mapping/`.
 - The CLI `selftest` is an existing reference-vector validation
   command. Preserve its behavior and use it with external vectors when
   available. The current tree has no committed standalone test project.
-- `WemCodebooksAoTuV.cs` and `Npk/Generated/EggPartyTables.g.cs`
+- `WemCodebooksAoTuV.cs` and `Npk/Generated/ExpkTables.g.cs` and the EggyParty plugin’s cipher tables
   contain generated data or generated-code markers. Follow their
   generation and license instructions.
 - `WemVorbis.cs` contains `// HACK: don't know what to do here`.
@@ -196,9 +196,9 @@ smallest useful extraction within the current solution.
   desktop mapping dialogs in the associated UI companion.
 - `Formats/` owns format-processor contracts, registration, and plugin
   loading. Concrete format parsing belongs in the appropriate domain.
-- `Mesh/` parsers should produce a shared mesh data model. Exporters
-  should consume that model rather than independently re-parsing source
-  formats.
+- `Mesh/` parsers produce the shared mesh data model. Game-specific mesh parsers
+  use `IMeshParser`. Use `INpkExtension` for game-specific NPK indexes, path
+  lookup, and wrappers. Core owns bounds checks and the shared wrapper loop.
 - `Images/`, `Audio/`, and `Video/` own their respective media
   processing and must not depend on viewers.
 - For new cross-module interactions, prefer explicit interfaces and data
@@ -745,7 +745,7 @@ Requirements:
 
 ### 4.7 Generated Files and Third-Party Code
 
-- `Npk/Generated/EggPartyTables.g.cs`: follow the generation
+- `Npk/Generated/ExpkTables.g.cs` and the EggyParty plugin’s cipher tables: follow the generation
   instructions in the file header. Do not manually edit generated
   tables.
 - `Audio/Wwise/WemCodebooksAoTuV.cs`: contains generated codebook data

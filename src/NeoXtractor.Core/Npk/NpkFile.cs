@@ -4,6 +4,7 @@ using System.Text;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Plugins;
 
 namespace NeoXtractor.Core.Npk;
 
@@ -16,6 +17,9 @@ public sealed class NpkFile : IArchiveReader
     private const int ShortRecordSize = 28;
     private const int LongRecordSize = 32;
     private const int RecordFieldsSize = 24;
+
+    private static readonly Lazy<INpkExtension[]> Extensions = new(() =>
+        GamePlugins.Installed.Select(plugin => plugin.NpkExtension).OfType<INpkExtension>().ToArray());
 
     private readonly FileStream _stream;
     private readonly Lock _statefulDecodeGate = new();
@@ -285,10 +289,7 @@ public sealed class NpkFile : IArchiveReader
             _arcKey = new Arc4("61ea476e-8201-11e5-864b-fcaa147137b7");
             indexData = _arcKey.Decrypt(indexData);
         }
-        if (EncryptMode == 3)
-        {
-            indexData = EggParty.DecryptIndex(indexData, IsValidEggPartyIndex);
-        }
+        var indexExtension = DecryptGameIndex(ref indexData);
 
         var names = ReadEntryNames(IndexOffset + indexData.Length);
         for (var i = 0; i < FileCount; i++)
@@ -308,15 +309,43 @@ public sealed class NpkFile : IArchiveReader
                 ZipFlag = new CompressionType(zipFlag),
                 EncryptFlag = new DecryptionType(encryptFlag),
             };
-            index.Filename = i < names.Length ? names[i] : $"0x{index.FileSignature:x}";
+            index.Filename = i < names.Length
+                ? names[i]
+                : indexExtension?.FindEntryPath(index.FileSignature) ?? $"0x{index.FileSignature:x}";
 
             Log.Debug($"Index {i}: {index.GetInfo()}");
             _indices.Add(index);
         }
     }
 
-    private bool IsValidEggPartyIndex(byte[] data)
+    private INpkExtension? DecryptGameIndex(ref byte[] indexData)
     {
+        if (EncryptMode == 0)
+        {
+            return null;
+        }
+
+        foreach (var extension in Extensions.Value)
+        {
+            if (extension.TryDecryptIndex(EncryptMode, indexData, IsValidIndex) is { } decrypted)
+            {
+                indexData = decrypted;
+                return extension;
+            }
+        }
+        if (IsValidIndex(indexData))
+        {
+            return null;
+        }
+        throw new InvalidDataException($"No installed plugin could decrypt the NPK index (mode {EncryptMode}).");
+    }
+
+    private bool IsValidIndex(byte[] data)
+    {
+        if (data.LongLength != (long)FileCount * InfoSize)
+        {
+            return false;
+        }
         ulong previousSignature = 0;
         for (var i = 0; i < FileCount; i++)
         {
@@ -560,6 +589,7 @@ public sealed class NpkFile : IArchiveReader
         // Continuously strip simple wrappers and unpack nested payloads.
         entry.UnwrapLayers.Clear();
         var seenSignatures = new HashSet<(int, byte[])>(new ByteArrayKeyComparer());
+        var entryPath = Options.EntryPaths?.GetValueOrDefault($"0x{entry.FileSignature:x}") ?? entry.Filename;
         const int maxLayers = 32;
         for (var layer = 0; layer < maxLayers; layer++)
         {
@@ -626,6 +656,14 @@ public sealed class NpkFile : IArchiveReader
                 continue;
             }
 
+            var gameLayer = UnwrapGamePayload(entry, entryPath);
+            if (gameLayer is not null)
+            {
+                entry.Data = gameLayer.Data;
+                entry.UnwrapLayers.Add(gameLayer.Name);
+                continue;
+            }
+
             break;
         }
 
@@ -645,6 +683,18 @@ public sealed class NpkFile : IArchiveReader
         var category = Detection.GetFileCategory(entry.Extension);
 
         Log.Debug($"Entry {entry.Filename}: {category}");
+    }
+
+    private static NpkPayloadLayer? UnwrapGamePayload(ArchiveEntry entry, string entryPath)
+    {
+        foreach (var extension in Extensions.Value)
+        {
+            if (extension.UnwrapPayload(entry.FileSignature, entryPath, entry.Data) is { } layer)
+            {
+                return layer;
+            }
+        }
+        return null;
     }
 
     public void Dispose()

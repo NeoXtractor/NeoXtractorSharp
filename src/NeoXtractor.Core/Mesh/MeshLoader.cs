@@ -1,4 +1,5 @@
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Plugins;
 
 namespace NeoXtractor.Core.Mesh;
 
@@ -7,19 +8,33 @@ namespace NeoXtractor.Core.Mesh;
 /// </summary>
 public sealed class MeshLoader
 {
-    private static readonly (string Name, Func<byte[], MeshData> Parse)[] Parsers =
+    private static readonly (string Name, Func<byte[], MeshData> Parse)[] BuiltInParsers =
     [
         ("MeshParser0", new MeshParser0().Parse),
         ("Id5FloatMeshParser", new Id5FloatMeshParser().Parse),
-        ("EggPartyMeshParser", new EggPartyMeshParser().Parse),
     ];
 
-    public IReadOnlyList<string> ParserInfo => Parsers.Select(p => p.Name).ToArray();
+    private static IEnumerable<(string Name, Func<byte[], MeshData> Parse)> GetParsers()
+    {
+        foreach (var parser in BuiltInParsers)
+        {
+            yield return parser;
+        }
+        foreach (var plugin in GamePlugins.Installed)
+        {
+            if (plugin.MeshParser is { } parser)
+            {
+                yield return (parser.GetType().Name, parser.Parse);
+            }
+        }
+    }
+
+    public IReadOnlyList<string> ParserInfo => GetParsers().Select(parser => parser.Name).ToArray();
 
     public MeshData? LoadFromBytes(byte[] data)
     {
         Log.Debug("Parsing mesh data from bytes");
-        foreach (var (name, parse) in Parsers)
+        foreach (var (name, parse) in GetParsers())
         {
             try
             {

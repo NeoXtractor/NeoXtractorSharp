@@ -1,3 +1,6 @@
+using NeoXtractor.Core.Mesh;
+using NeoXtractor.Core.Npk;
+
 namespace NeoXtractor.Core.Plugins;
 
 /// <summary>
@@ -20,6 +23,10 @@ public abstract class GamePlugin
     public virtual void Initialize()
     {
     }
+
+    public virtual INpkExtension? NpkExtension => null;
+
+    public virtual IMeshParser? MeshParser => null;
 
     /// <summary>Extra CLI commands the host should dispatch to this plugin.</summary>
     public virtual IReadOnlyList<IGameCommand> Commands => [];

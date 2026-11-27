@@ -2,13 +2,16 @@ using System.Buffers.Binary;
 using System.Text;
 using NeoXtractor.Core.Infrastructure;
 
-namespace NeoXtractor.Core.Mesh;
+using NeoXtractor.Core.Mesh;
+using MeshGeometry = NeoXtractor.Core.Mesh.Mesh;
+
+namespace NeoXtractor.Plugin.EggyParty.Mesh;
 
 /// <summary>
-/// Parser for the NeoX mesh v4 geometry stream used by EggParty
-/// (port of core/mesh_loader/parsers/eggparty.py).
+/// Parser for the NeoX mesh v4 geometry stream used by EggyParty
+/// (port of core/mesh_loader/parsers/eggyparty.py).
 /// </summary>
-public sealed class EggPartyMeshParser
+public sealed class EggyPartyMeshParser : IMeshParser
 {
     private sealed class Header
     {
@@ -30,7 +33,7 @@ public sealed class EggPartyMeshParser
     public MeshData Parse(byte[] data)
     {
         if (data.Length >= 16
-            && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) == EggPartyLayout.MeshMagic
+            && BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) == EggyPartyLayout.MeshMagic
             && BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(4, 2)) == FloatLayoutVersion)
         {
             return ParseFloatLayout(data);
@@ -41,7 +44,7 @@ public sealed class EggPartyMeshParser
         var vertexCount = header.VertexCount;
         var geometry = data.AsSpan(header.DataStart, header.EndOffset - header.DataStart);
         var flags = geometry[0];
-        var faceCount = (flags & EggPartyLayout.OmitFaces) == 0 ? header.FaceCount : 0;
+        var faceCount = (flags & EggyPartyLayout.OmitFaces) == 0 ? header.FaceCount : 0;
 
         long uvCount = 0;
         long colorCount = 0;
@@ -51,10 +54,10 @@ public sealed class EggPartyMeshParser
             colorCount = checked(colorCount + (long)submesh.ColorLength * submesh.VertexCount);
         }
 
-        var normalOffset = 1L + (long)EggPartyLayout.PositionStride(flags) * vertexCount;
+        var normalOffset = 1L + (long)EggyPartyLayout.PositionStride(flags) * vertexCount;
         var tangentOffset = normalOffset + 3L * vertexCount;
-        var faceOffset = tangentOffset + ((flags & EggPartyLayout.OmitTangents) == 0
-            ? EggPartyLayout.TangentSize(vertexCount)
+        var faceOffset = tangentOffset + ((flags & EggyPartyLayout.OmitTangents) == 0
+            ? EggyPartyLayout.TangentSize(vertexCount)
             : 0);
         var uvOffset = faceOffset + 6L * faceCount;
         var colorOffset = checked(uvOffset + 4 * uvCount);
@@ -70,9 +73,9 @@ public sealed class EggPartyMeshParser
             throw new InvalidDataException("unrecognized mesh geometry tail");
         }
 
-        var positions = EggPartyLayout.DecodePositions(geometry[..(int)normalOffset], vertexCount);
-        var normals = EggPartyLayout.DecodeNormals(geometry[(int)normalOffset..(int)tangentOffset], vertexCount);
-        var faces = EggPartyLayout.DecodeFaces(geometry[(int)faceOffset..(int)uvOffset], faceCount);
+        var positions = EggyPartyLayout.DecodePositions(geometry[..(int)normalOffset], vertexCount);
+        var normals = EggyPartyLayout.DecodeNormals(geometry[(int)normalOffset..(int)tangentOffset], vertexCount);
+        var faces = EggyPartyLayout.DecodeFaces(geometry[(int)faceOffset..(int)uvOffset], faceCount);
         foreach (var index in faces)
         {
             if ((uint)index >= (uint)vertexCount)
@@ -81,7 +84,7 @@ public sealed class EggPartyMeshParser
             }
         }
 
-        var uv = EggPartyLayout.DecodeUv(geometry[(int)uvOffset..(int)colorOffset], (int)uvCount);
+        var uv = EggyPartyLayout.DecodeUv(geometry[(int)uvOffset..(int)colorOffset], (int)uvCount);
 
         var joints = new int[vertexCount, 4];
         var weights = new double[vertexCount, 4];
@@ -117,7 +120,7 @@ public sealed class EggPartyMeshParser
 
         Log.Info($"MESH: v4 pass stream | VERTS: {vertexCount} | FACES: {faceCount} | UV: {uvCount} | FLAG: 0x{flags:X2}");
 
-        var mesh = new Mesh { Vertexes = vertexCount, Faces = faceCount };
+        var mesh = new MeshGeometry { Vertexes = vertexCount, Faces = faceCount };
         for (var vertex = 0; vertex < vertexCount; vertex++)
         {
             mesh.Position.Add([positions[vertex, 0], positions[vertex, 1], positions[vertex, 2]]);
@@ -148,7 +151,7 @@ public sealed class EggPartyMeshParser
         return new MeshData { Version = 4, Type = 1, Mesh = mesh, Bones = bones };
     }
 
-    private static void PopulateUvLayers(Mesh mesh, Header header, double[,]? uv)
+    private static void PopulateUvLayers(MeshGeometry mesh, Header header, double[,]? uv)
     {
         if (uv is null)
         {
@@ -275,7 +278,7 @@ public sealed class EggPartyMeshParser
 
         Log.Info($"MESH: v256/float | VERTS: {vertexCount} | FACES: {faceCount} | UV: {uvs.Count}");
 
-        var mesh = new Mesh { Vertexes = vertexCount, Faces = faceCount };
+        var mesh = new MeshGeometry { Vertexes = vertexCount, Faces = faceCount };
         for (var vertex = 0; vertex < vertexCount; vertex++)
         {
             mesh.Position.Add([positions[vertex, 0], positions[vertex, 1], positions[vertex, 2]]);
@@ -529,7 +532,7 @@ public sealed class EggPartyMeshParser
 
     private Header ReadHeader(byte[] data)
     {
-        if (data.Length < 16 || BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) != EggPartyLayout.MeshMagic)
+        if (data.Length < 16 || BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0, 4)) != EggyPartyLayout.MeshMagic)
         {
             throw new InvalidDataException("not a NeoX mesh file");
         }

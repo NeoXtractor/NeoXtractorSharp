@@ -6,9 +6,7 @@ namespace NeoXtractor.Core.Mesh;
 
 /// <summary>
 /// Parser for the Identity V / NeoX v4 meshes whose vertex attributes are plain
-/// floats. MeshParser0's identify_mesh_type() has no v4 branch (it returns -1),
-/// while EggPartyMeshParser expects a geometry stream with per-pass flags, so neither
-/// can read these files.
+/// floats. These meshes use a separate layout from the packed v4 geometry stream.
 /// </summary>
 public sealed class Id5FloatMeshParser
 {

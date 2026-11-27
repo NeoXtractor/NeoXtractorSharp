@@ -33,6 +33,15 @@ public sealed record GameConfig
         AllowTrailingCommas = true,
     };
 
+    /// <summary>Includes configured entry paths when opening an NPK.</summary>
+    public Npk.NpkReadOptions CreateNpkReadOptions(Npk.NpkReadOptions? fallback = null) =>
+        (ReadOptions ?? fallback ?? new Npk.NpkReadOptions()) with
+        {
+            EntryPaths = EntrySignatureNameMap.Count > 0
+                ? EntrySignatureNameMap
+                : ReadOptions?.EntryPaths ?? fallback?.EntryPaths,
+        };
+
     /// <summary>Creates a config from file.</summary>
     public static GameConfig FromFile(string path)
     {

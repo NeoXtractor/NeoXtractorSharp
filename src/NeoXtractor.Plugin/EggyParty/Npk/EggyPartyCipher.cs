@@ -1,12 +1,12 @@
 using System.Buffers.Binary;
 
-namespace NeoXtractor.Core.Npk;
+namespace NeoXtractor.Plugin.EggyParty.Npk;
 
 /// <summary>
-/// EggParty indice_encrypt=3 mode-3 decryption, ported from core/npk/eggyparty_codes.py.
-/// Table data lives in the generated EggPartyTables.g.cs file.
+/// EggyParty indice_encrypt=3 mode-3 decryption, ported from core/npk/eggyparty_codes.py.
+/// Table data lives in the generated EggyPartyTables.g.cs file.
 /// </summary>
-public static class EggParty
+internal static partial class EggyPartyCipher
 {
     private const uint Mask = 0xFFFFFFFF;
 
@@ -17,18 +17,18 @@ public static class EggParty
         return rk ^ r ^ ((rk ^ ((v << 8 | v >> 24) & Mask)) & 0xFF00FF);
     }
 
-    public static byte[] DecryptMode3Block(byte[] block, uint[] k)
+    internal static void DecryptBlock(ReadOnlySpan<byte> block, Span<byte> output, ReadOnlySpan<uint> k)
     {
-        var t0 = EggPartyTables.AesDecT0;
-        var t1 = EggPartyTables.AesDecT1;
-        var t2 = EggPartyTables.AesDecT2;
-        var t3 = EggPartyTables.AesDecT3;
-        var s = EggPartyTables.AesInvSbox;
+        var t0 = EggyPartyTables.AesDecT0;
+        var t1 = EggyPartyTables.AesDecT1;
+        var t2 = EggyPartyTables.AesDecT2;
+        var t3 = EggyPartyTables.AesDecT3;
+        var s = EggyPartyTables.AesInvSbox;
 
-        var x = new uint[4];
+        Span<uint> x = stackalloc uint[4];
         for (var i = 0; i < 4; i++)
         {
-            x[i] = BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(i * 4, 4));
+            x[i] = BinaryPrimitives.ReadUInt32LittleEndian(block[(i * 4)..]);
         }
 
         Span<uint> st = [N(x[0], k[0]), N(x[1], k[1]), N(x[2], k[2]), N(x[3], k[3])];
@@ -67,15 +67,13 @@ public static class EggParty
             (k[j + 3] ^ s[a & 255] ^ (uint)(s[b >> 8 & 255] << 8) ^ (uint)(s[c >> 16 & 255] << 16) ^ (uint)(s[d >> 24 & 255] << 24)) & Mask,
         ];
 
-        var result = new byte[16];
         for (var i = 0; i < 4; i++)
         {
-            BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(i * 4, 4), N(r[i]));
+            BinaryPrimitives.WriteUInt32LittleEndian(output[(i * 4)..], N(r[i]));
         }
-        return result;
     }
 
-    private static readonly uint[] EggPartyRoundKeys =
+    internal static readonly uint[] EggyPartyRoundKeys =
     [
         1466294906, 1460669224, 2458039086, 3599020919,
         687260292, 2570908058, 1885258245, 245923009,
@@ -92,9 +90,9 @@ public static class EggParty
         10,
     ];
 
-    // Alternate mode-3 key used by the Windows EggParty samples.
+    // Alternate mode-3 key used by the Windows EggyParty samples.
     // Expanded from the second raw key in the Python reference.
-    private static readonly uint[] AlternateEggPartyRoundKeys =
+    private static readonly uint[] AlternateEggyPartyRoundKeys =
     [
         4094850923, 2497917986, 39900930, 2329885178,
         1264912973, 3831885046, 1574803919, 1462268717,
@@ -111,80 +109,21 @@ public static class EggParty
         10,
     ];
 
-    internal static byte[] DecryptIndex(ReadOnlySpan<byte> indexData, Func<byte[], bool> isValidIndex)
+    internal static byte[]? DecryptIndex(ReadOnlySpan<byte> indexData, Func<byte[], bool> isValidIndex)
     {
         var buffer = indexData.ToArray();
-        foreach (var key in new[] { EggPartyRoundKeys, AlternateEggPartyRoundKeys })
+        foreach (var key in new[] { EggyPartyRoundKeys, AlternateEggyPartyRoundKeys })
         {
             // Full blocks are encrypted. A trailing partial block stays unchanged.
             for (var offset = 0; offset + 16 <= buffer.Length; offset += 16)
             {
-                var decrypted = DecryptMode3Block(indexData.Slice(offset, 16).ToArray(), key);
-                decrypted.CopyTo(buffer, offset);
+                DecryptBlock(indexData.Slice(offset, 16), buffer.AsSpan(offset, 16), key);
             }
             if (isValidIndex(buffer))
             {
                 return buffer;
             }
         }
-        throw new InvalidDataException("No known EggParty key produced a valid NPK index.");
-    }
-}
-
-/// <summary>
-/// Key generator for EXPK decryption, ported from core/npk/expkkeys.py.
-/// </summary>
-public sealed class ExpkKeyGenerator
-{
-    private readonly Lock _keyGate = new();
-    private uint[] _keys = [];
-
-    private static uint[] GenerateKeys(int length)
-    {
-        var keyData = new uint[256];
-        for (var i = 0; i < 256; i++)
-        {
-            keyData[i] = EggPartyTables.MobaXorKey[i];
-        }
-        var result = new uint[length];
-        var keyIndex = 0;
-        var keyTmpIndex = 0;
-
-        for (var i = 0; i < length; i++)
-        {
-            keyIndex += 1;
-            var tmpData = keyData[keyIndex % 256];
-            keyTmpIndex = (int)((keyTmpIndex + tmpData) % 256);
-            (keyData[keyIndex % 256], keyData[keyTmpIndex]) = (keyData[keyTmpIndex], keyData[keyIndex % 256]);
-            var keyI = keyData[(int)((keyData[keyIndex % 256] + tmpData) % 256 & 0xFF)];
-            result[i] = keyI;
-        }
-
-        return result;
-    }
-
-    private void EnsureKeys(int length)
-    {
-        // Entries are decoded from several threads; the generated table only grows,
-        // but concurrent growth would rebuild it once per worker.
-        lock (_keyGate)
-        {
-            if (length > _keys.Length)
-            {
-                _keys = GenerateKeys(Math.Max(length, 2000000));
-            }
-        }
-    }
-
-    public byte[] Decrypt(ReadOnlySpan<byte> data)
-    {
-        EnsureKeys(data.Length);
-        var keys = _keys;
-        var result = new byte[data.Length];
-        for (var i = 0; i < data.Length; i++)
-        {
-            result[i] = (byte)(data[i] ^ keys[i]);
-        }
-        return result;
+        return null;
     }
 }

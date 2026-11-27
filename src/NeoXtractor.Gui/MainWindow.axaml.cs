@@ -331,7 +331,7 @@ public partial class MainWindow : Window
             var gameId = _config?.GameId;
             var reader = await Task.Run(() => ArchiveFactory.Open(
                 path,
-                _config?.ReadOptions,
+                _config?.CreateNpkReadOptions(),
                 new WpkOpenOptions
                 {
                     MergeCounterpart = wwise,

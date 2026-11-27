@@ -1,12 +1,12 @@
 using System.Buffers.Binary;
 
-namespace NeoXtractor.Core.Mesh;
+namespace NeoXtractor.Plugin.EggyParty.Mesh;
 
 /// <summary>
 /// Pure helpers for the NeoX v4 geometry stream
-/// (port of core/mesh_loader/parsers/eggparty_layout.py).
+/// (port of core/mesh_loader/parsers/eggyparty_layout.py).
 /// </summary>
-public static class EggPartyLayout
+public static class EggyPartyLayout
 {
     public const uint MeshMagic = 0xBBC88034;
 
