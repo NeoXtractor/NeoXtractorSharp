@@ -1,3 +1,4 @@
+using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Wpk;
 
@@ -19,6 +20,28 @@ public interface IArchiveReader : IDisposable
     void ReleaseEntryData(int index);
     NpkEntry LoadEntry(int index);
     NpkEntry? FindEntryById(int index);
+
+    /// <summary>
+    /// Whether entries can be decoded concurrently without changing the results.
+    /// </summary>
+    /// <remarks>
+    /// Formats that chain a single cipher stream across entries report
+    /// <c>false</c>; hosts must decode those in index order.
+    /// </remarks>
+    bool CanDecodeConcurrently { get; }
+
+    /// <summary>
+    /// Decodes an entry without publishing it to the entry cache.
+    /// </summary>
+    /// <remarks>
+    /// Implementations must be safe to call from several threads at once. The
+    /// caller owns the returned entry until it is handed back through
+    /// <see cref="PublishEntry"/>.
+    /// </remarks>
+    NpkEntry DecodeEntry(int index);
+
+    /// <summary>Publishes an entry produced by <see cref="DecodeEntry"/> into the cache.</summary>
+    void PublishEntry(int index, NpkEntry entry);
 }
 
 /// <summary>Options that only apply to IDX/WPK archives.</summary>
@@ -38,7 +61,7 @@ public static class ArchiveFactory
         WpkOpenOptions? wpkOptions = null)
     {
         Span<byte> magic = stackalloc byte[4];
-        using (var probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var probe = SharedFile.OpenRead(path))
         {
             probe.ReadExactly(magic);
         }

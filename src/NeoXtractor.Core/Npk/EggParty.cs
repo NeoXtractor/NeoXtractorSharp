@@ -115,6 +115,7 @@ public static class EggParty
 /// </summary>
 public sealed class ExpkKeyGenerator
 {
+    private readonly Lock _keyGate = new();
     private uint[] _keys = [];
 
     private static uint[] GenerateKeys(int length)
@@ -143,19 +144,25 @@ public sealed class ExpkKeyGenerator
 
     private void EnsureKeys(int length)
     {
-        if (length > _keys.Length)
+        // Entries are decoded from several threads; the generated table only grows,
+        // but concurrent growth would rebuild it once per worker.
+        lock (_keyGate)
         {
-            _keys = GenerateKeys(Math.Max(length, 2000000));
+            if (length > _keys.Length)
+            {
+                _keys = GenerateKeys(Math.Max(length, 2000000));
+            }
         }
     }
 
     public byte[] Decrypt(ReadOnlySpan<byte> data)
     {
         EnsureKeys(data.Length);
+        var keys = _keys;
         var result = new byte[data.Length];
         for (var i = 0; i < data.Length; i++)
         {
-            result[i] = (byte)(data[i] ^ _keys[i]);
+            result[i] = (byte)(data[i] ^ keys[i]);
         }
         return result;
     }

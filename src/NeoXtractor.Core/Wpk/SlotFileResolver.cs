@@ -8,6 +8,7 @@ public sealed class SlotFileResolver
 {
     private readonly IdxWpkFile _reader;
     private readonly Dictionary<string, SlotDirectoryIndex> _dirIndexCache = [];
+    private readonly Lock _dirIndexGate = new();
 
     public SlotFileResolver(IdxWpkFile reader) => _reader = reader;
 
@@ -47,7 +48,7 @@ public sealed class SlotFileResolver
                 continue;
             }
             Log.Debug($"Loading slot_file from {candidate} for pkg_id={entry.PkgId} name={rawHashHex}");
-            return File.ReadAllBytes(candidate);
+            return SharedFile.ReadAllBytes(candidate);
         }
 
         foreach (var path in dirIndex.OrderedFiles)
@@ -55,7 +56,7 @@ public sealed class SlotFileResolver
             if (Path.GetFileNameWithoutExtension(path).StartsWith(rawHashHex, StringComparison.Ordinal))
             {
                 Log.Debug($"Loading slot_file by prefix from {path} for pkg_id={entry.PkgId} name={rawHashHex}");
-                return File.ReadAllBytes(path);
+                return SharedFile.ReadAllBytes(path);
             }
         }
         return null;
@@ -63,9 +64,12 @@ public sealed class SlotFileResolver
 
     private SlotDirectoryIndex GetDirIndex(string slotDir)
     {
-        if (_dirIndexCache.TryGetValue(slotDir, out var cached))
+        lock (_dirIndexGate)
         {
-            return cached;
+            if (_dirIndexCache.TryGetValue(slotDir, out var cached))
+            {
+                return cached;
+            }
         }
 
         var index = new SlotDirectoryIndex();
@@ -82,7 +86,14 @@ public sealed class SlotFileResolver
             }
             list.Add(path);
         }
-        _dirIndexCache[slotDir] = index;
+        lock (_dirIndexGate)
+        {
+            if (_dirIndexCache.TryGetValue(slotDir, out var cached))
+            {
+                return cached;
+            }
+            _dirIndexCache[slotDir] = index;
+        }
         return index;
     }
 

@@ -41,9 +41,19 @@ public sealed class IdxWpkFile : IArchiveReader
     public string? CounterpartIdxPath { get; private set; }
     public long WpkSize { get; private set; }
 
-    public int MissingEntryCount { get; private set; }
-    public int PartialEntryCount { get; private set; }
-    public int OtherErrorCount { get; private set; }
+    private const int LoadFailureLogLimit = 3;
+
+    private int _missingEntryCount;
+    private int _partialEntryCount;
+    private int _otherErrorCount;
+    private readonly Lock _handleGate = new();
+    private readonly Lock _loadFailureGate = new();
+    private readonly Dictionary<string, int> _loadFailureCounts = [];
+    private readonly Dictionary<string, string> _wpkOpenFailures = [];
+
+    public int MissingEntryCount => Volatile.Read(ref _missingEntryCount);
+    public int PartialEntryCount => Volatile.Read(ref _partialEntryCount);
+    public int OtherErrorCount => Volatile.Read(ref _otherErrorCount);
 
     public WpkPathResolver PathResolver { get; }
     public Dictionary<uint, string> CustomWpkPaths { get; } = [];
@@ -67,7 +77,7 @@ public sealed class IdxWpkFile : IArchiveReader
         _slotFileResolver = new SlotFileResolver(this);
 
         Span<byte> magic = stackalloc byte[4];
-        using (var probe = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var probe = SharedFile.OpenRead(filePath))
         {
             probe.ReadExactly(magic);
         }
@@ -77,7 +87,7 @@ public sealed class IdxWpkFile : IArchiveReader
             Mode = "idx";
             IdxPath = filePath;
             Log.Info($"Opening IDX file: {IdxPath}");
-            using var file = new FileStream(IdxPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var file = SharedFile.OpenRead(IdxPath);
             FileCount = IdxReader.ReadHeader(file);
             Indices.AddRange(IdxReader.ReadIdxIndices(file, FileCount));
             if (MergeCounterpart)
@@ -90,7 +100,7 @@ public sealed class IdxWpkFile : IArchiveReader
             Mode = "wpk";
             WpkPath = filePath;
             Log.Info($"Opening standalone WPK file: {WpkPath}");
-            using var file = new FileStream(WpkPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var file = SharedFile.OpenRead(WpkPath);
             WpkSize = WpkStandalone.ReadHeader(file);
             Indices.AddRange(WpkStandalone.ScanIndices(file));
             FileCount = Indices.Count;
@@ -131,7 +141,7 @@ public sealed class IdxWpkFile : IArchiveReader
     private static List<NpkIndex> ReadIdxRecords(string idxPath)
     {
         var records = new List<NpkIndex>();
-        using var file = new FileStream(idxPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var file = SharedFile.OpenRead(idxPath);
         Span<byte> magic = stackalloc byte[4];
         file.ReadExactly(magic);
         if (!magic.SequenceEqual(WpkConstants.IdxMagic))
@@ -243,9 +253,19 @@ public sealed class IdxWpkFile : IArchiveReader
             return PathResolver.GetWpkHandle(pkgId);
         }
         var key = $"{altDir}|{pkgId}";
-        if (_altHandleCache.TryGetValue(key, out var cached))
+        lock (_handleGate)
         {
-            return cached;
+            if (_altHandleCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+
+            // Every row of an unavailable package would otherwise repeat the open
+            // (and its retries), so the failure is remembered for the session.
+            if (_wpkOpenFailures.TryGetValue(key, out var failure))
+            {
+                throw new IOException(failure);
+            }
         }
 
         FileStream? handle = null;
@@ -268,12 +288,33 @@ public sealed class IdxWpkFile : IArchiveReader
         {
             if (File.Exists(candidate))
             {
-                handle = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.Read);
+                try
+                {
+                    handle = SharedFile.OpenRead(candidate);
+                }
+                catch (IOException exception)
+                {
+                    lock (_handleGate)
+                    {
+                        _wpkOpenFailures[key] = exception.Message;
+                    }
+
+                    throw;
+                }
                 break;
             }
         }
-        _altHandleCache[key] = handle;
-        return handle;
+
+        lock (_handleGate)
+        {
+            if (_altHandleCache.TryGetValue(key, out var existing))
+            {
+                handle?.Dispose();
+                return existing;
+            }
+            _altHandleCache[key] = handle;
+            return handle;
+        }
     }
 
     public bool IsEntryLoaded(int index) => Entries.ContainsKey(index);
@@ -318,8 +359,25 @@ public sealed class IdxWpkFile : IArchiveReader
         return null;
     }
 
+    public bool CanDecodeConcurrently => true;
+
     /// <summary>Load an entry into the cache (load_entry).</summary>
     public NpkEntry LoadEntry(int index)
+    {
+        var entry = DecodeEntry(index);
+        PublishEntry(index, entry);
+        return entry;
+    }
+
+    /// <summary>Publishes a decoded entry into the entry cache.</summary>
+    public void PublishEntry(int index, NpkEntry entry) => Entries[index] = entry;
+
+    /// <summary>
+    /// Decodes an entry without caching it. Safe to call from several threads:
+    /// package handles are only opened under the resolver locks and all payload
+    /// reads are positional.
+    /// </summary>
+    public NpkEntry DecodeEntry(int index)
     {
         var entry = new NpkEntry();
         var idx = Indices[index];
@@ -353,24 +411,21 @@ public sealed class IdxWpkFile : IArchiveReader
         {
             MarkLoadError(entry, "resource is missing or located in a different resource pack",
                 "deleted_or_in_other_pack");
-            MissingEntryCount++;
-            Entries[index] = entry;
+            Interlocked.Increment(ref _missingEntryCount);
             return entry;
         }
         catch (EndOfStreamException)
         {
             MarkLoadError(entry, "resource data is incomplete, possibly due to a corrupted pack or mismatched index",
                 "partial_or_mismatched");
-            PartialEntryCount++;
-            Entries[index] = entry;
+            Interlocked.Increment(ref _partialEntryCount);
             return entry;
         }
         catch (Exception exc)
         {
-            Log.Error($"Failed to load IDX/WPK entry {index}: {exc.Message}");
+            LogLoadFailure(index, exc.Message);
             MarkLoadError(entry, exc.Message, "other");
-            OtherErrorCount++;
-            Entries[index] = entry;
+            Interlocked.Increment(ref _otherErrorCount);
             return entry;
         }
 
@@ -379,8 +434,29 @@ public sealed class IdxWpkFile : IArchiveReader
             entry.Filename = $"{entry.Filename}.{entry.Extension}";
         }
         entry.State = NpkEntryState.Cached;
-        Entries[index] = entry;
         return entry;
+    }
+
+    // One unavailable package fails every row that points at it, so repeated errors
+    // drop to debug and the counters report the total.
+    private void LogLoadFailure(int index, string message)
+    {
+        int count;
+        lock (_loadFailureGate)
+        {
+            _loadFailureCounts.TryGetValue(message, out count);
+            count++;
+            _loadFailureCounts[message] = count;
+        }
+
+        if (count <= LoadFailureLogLimit)
+        {
+            Log.Error($"Failed to load IDX/WPK entry {index}: {message}");
+        }
+        else
+        {
+            Log.Debug($"Failed to load IDX/WPK entry {index} ({count} rows with this error so far): {message}");
+        }
     }
 
     private static void MarkLoadError(NpkEntry entry, string message, string reason)
@@ -541,10 +617,18 @@ public sealed class IdxWpkFile : IArchiveReader
         {
             return [];
         }
-        handle.Seek(offset, SeekOrigin.Begin);
         var available = (int)Math.Min(length, handle.Length - offset);
         var buffer = new byte[available];
-        var read = handle.Read(buffer, 0, available);
+        var read = 0;
+        while (read < available)
+        {
+            var count = RandomAccess.Read(handle.SafeFileHandle, buffer.AsSpan(read), offset + read);
+            if (count <= 0)
+            {
+                break;
+            }
+            read += count;
+        }
         return read == available ? buffer : buffer[..read];
     }
 
@@ -556,11 +640,15 @@ public sealed class IdxWpkFile : IArchiveReader
         }
         _disposed = true;
         PathResolver.Close();
-        foreach (var handle in _altHandleCache.Values)
+        lock (_handleGate)
         {
-            handle?.Dispose();
+            foreach (var handle in _altHandleCache.Values)
+            {
+                handle?.Dispose();
+            }
+            _altHandleCache.Clear();
+            _wpkOpenFailures.Clear();
         }
-        _altHandleCache.Clear();
         _wpkCache.Clear();
     }
 }

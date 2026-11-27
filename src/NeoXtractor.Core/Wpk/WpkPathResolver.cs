@@ -12,6 +12,8 @@ public sealed class WpkPathResolver
     private readonly IdxWpkFile _reader;
     private readonly Dictionary<string, FileStream?> _handleCache = [];
     private readonly Dictionary<string, string> _slotDirCache = [];
+    private readonly Dictionary<string, string> _openFailures = [];
+    private readonly Lock _gate = new();
 
     public WpkPathResolver(IdxWpkFile reader) => _reader = reader;
 
@@ -95,18 +97,21 @@ public sealed class WpkPathResolver
             return _reader.WpkPath ?? _reader.FilePath;
         }
 
-        foreach (var candidate in IterWpkPathCandidates(pkgId))
+        lock (_gate)
         {
-            if (File.Exists(candidate))
+            foreach (var candidate in IterWpkPathCandidates(pkgId))
             {
-                _reader.CustomWpkPaths[pkgId] = candidate;
-                return candidate;
+                if (File.Exists(candidate))
+                {
+                    _reader.CustomWpkPaths[pkgId] = candidate;
+                    return candidate;
+                }
             }
-        }
 
-        if (_reader.CustomWpkPaths.TryGetValue(pkgId, out var custom))
-        {
-            return custom;
+            if (_reader.CustomWpkPaths.TryGetValue(pkgId, out var custom))
+            {
+                return custom;
+            }
         }
         return Path.Combine(_reader.BaseDir, $"{_reader.BaseStem}{PkgName(pkgId)}.wpk");
     }
@@ -116,9 +121,12 @@ public sealed class WpkPathResolver
     public string GetSlotFileDir(string? baseDir = null)
     {
         var root = Path.GetFullPath(baseDir ?? _reader.BaseDir);
-        if (_slotDirCache.TryGetValue(root, out var cached))
+        lock (_gate)
         {
-            return cached;
+            if (_slotDirCache.TryGetValue(root, out var cached))
+            {
+                return cached;
+            }
         }
 
         var stem = _reader.BaseStem;
@@ -139,37 +147,68 @@ public sealed class WpkPathResolver
                 break;
             }
         }
-        _slotDirCache[root] = resolved;
+        lock (_gate)
+        {
+            if (_slotDirCache.TryGetValue(root, out var cached))
+            {
+                return cached;
+            }
+            _slotDirCache[root] = resolved;
+        }
         return resolved;
     }
 
     public FileStream? GetWpkHandle(uint pkgId)
     {
         var key = $"{pkgId}";
-        if (_handleCache.TryGetValue(key, out var cached))
+        lock (_gate)
         {
-            return cached;
-        }
+            if (_handleCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
 
-        var wpkPath = FindWpkPath(pkgId);
-        if (!File.Exists(wpkPath))
-        {
-            Log.Warning($"WPK not found for package 0x{pkgId:X}: {wpkPath}");
-            _handleCache[key] = null;
-            return null;
-        }
+            // Remember a failed open so every row of the same package fails fast
+            // instead of repeating the attempt and its retries.
+            if (_openFailures.TryGetValue(key, out var failure))
+            {
+                throw new IOException(failure);
+            }
 
-        var handle = new FileStream(wpkPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        _handleCache[key] = handle;
-        return handle;
+            var wpkPath = FindWpkPath(pkgId);
+            if (!File.Exists(wpkPath))
+            {
+                Log.Warning($"WPK not found for package 0x{pkgId:X}: {wpkPath}");
+                _handleCache[key] = null;
+                return null;
+            }
+
+            FileStream handle;
+            try
+            {
+                handle = SharedFile.OpenRead(wpkPath);
+            }
+            catch (IOException exception)
+            {
+                _openFailures[key] = exception.Message;
+                throw;
+            }
+
+            _handleCache[key] = handle;
+            return handle;
+        }
     }
 
     public void Close()
     {
-        foreach (var handle in _handleCache.Values)
+        lock (_gate)
         {
-            handle?.Dispose();
+            foreach (var handle in _handleCache.Values)
+            {
+                handle?.Dispose();
+            }
+            _handleCache.Clear();
+            _openFailures.Clear();
         }
-        _handleCache.Clear();
     }
 }

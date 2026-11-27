@@ -51,6 +51,7 @@ public partial class MainWindow : Window
     private IWwiseMapping? _wwiseIndex;
     private bool _loading;
     private bool _loadingCancelled;
+    private CancellationTokenSource? _loadCancellation;
     private bool _listLocked;
     private bool _suppressConfigChange;
     private bool _exporting;
@@ -123,7 +124,11 @@ public partial class MainWindow : Window
         NpkFileListBox.DoubleTapped += OnListDoubleTapped;
         NpkFileListBox.AddHandler(PointerPressedEvent, OnListPointerPressed, RoutingStrategies.Tunnel);
 
-        CancelButton.Click += (_, _) => _loadingCancelled = true;
+        CancelButton.Click += (_, _) =>
+        {
+            _loadingCancelled = true;
+            _loadCancellation?.Cancel();
+        };
         ExtractAllButton.Click += async (_, _) => await ExtractAllAsync(false);
         ExtractFilteredButton.Click += async (_, _) => await ExtractAllAsync(true);
         Closing += OnClosing;
@@ -308,53 +313,82 @@ public partial class MainWindow : Window
             LoadingProgressBar.IsIndeterminate = false;
             LoadingProgressBar.Maximum = Math.Max(1, reader.FileCount);
             var total = reader.FileCount;
-            long releasedSinceGc = 0;
+            var indices = new int[total];
             for (var i = 0; i < total; i++)
             {
-                if (_loadingCancelled)
-                {
-                    break;
-                }
-
-                var index = i;
-                await Task.Run(() =>
-                {
-                    try
-                    {
-                        if (!reader.IsEntryLoaded(index))
-                        {
-                            reader.LoadEntry(index);
-                        }
-                    }
-                    catch (Exception exception)
-                    {
-                        Log.Error($"Failed to load entry {index}: {exception.Message}");
-                    }
-                });
-                UpdateRowAfterLoad(index);
-
-                // Keep only what the Wwise pass still needs; everything else is
-                // reloaded on demand so opening a multi-gigabyte package does
-                // not retain every decoded entry.
-                if (reader.HasEntryData(index))
-                {
-                    releasedSinceGc += reader.FindEntryById(index)?.FileOriginalLength ?? 0;
-                    reader.ReleaseEntryData(index);
-                }
-                // Large arrays live on the LOH, which is only reclaimed by a gen2
-                // collection; without this a multi-gigabyte package keeps its
-                // working set even though nothing references the payloads.
-                if (releasedSinceGc > 256L * 1024 * 1024)
-                {
-                    releasedSinceGc = 0;
-                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                }
-                LoadingProgressBar.Value = index + 1;
-                if (index % 64 == 0)
-                {
-                    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                }
+                indices[i] = i;
             }
+
+            var published = 0;
+            long releasedSinceGc = 0;
+            using var cancellation = new CancellationTokenSource();
+            _loadCancellation = cancellation;
+            try
+            {
+                // Decoding is decompression- and detection-heavy, so it scales with
+                // cores; the upper bound keeps decoded payloads in flight (and
+                // therefore the working set) from growing with the core count.
+                var degree = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
+                await Task.Run(
+                    () => ParallelEntryLoader.Load(
+                        reader,
+                        indices,
+                        degree,
+                        cancellation.Token,
+                        retainData: false,
+                        index =>
+                        {
+                            // The loader releases each payload right after this
+                            // callback, so entries other than the Wwise banks are
+                            // reloaded on demand instead of staying in memory.
+                            var released = reader.FindEntryById(index)?.FileOriginalLength ?? 0;
+                            if (released > 0)
+                            {
+                                releasedSinceGc += released;
+                                // Large arrays live on the LOH, which is only
+                                // reclaimed by a gen2 collection; without this a
+                                // multi-gigabyte package keeps its working set even
+                                // though nothing references the payloads.
+                                if (releasedSinceGc > 256L * 1024 * 1024)
+                                {
+                                    releasedSinceGc = 0;
+                                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                                }
+                            }
+
+                            var done = ++published;
+                            if ((done & 127) == 0)
+                            {
+                                Dispatcher.UIThread.Post(() =>
+                                {
+                                    if (LoadingProgressBar.IsVisible)
+                                    {
+                                        LoadingProgressBar.Value = done;
+                                    }
+                                });
+                            }
+                        }),
+                    cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                Log.Info($"Archive load cancelled: {path}");
+            }
+            finally
+            {
+                _loadCancellation = null;
+            }
+
+            if (_loadingCancelled)
+            {
+                return;
+            }
+
+            for (var i = 0; i < _allRows.Count; i++)
+            {
+                UpdateRowAfterLoad(i);
+            }
+            LoadingProgressBar.Value = total;
 
             // Build the Wwise index only after every entry is loaded: the banks
             // are read from the package entries, so an index built earlier sees

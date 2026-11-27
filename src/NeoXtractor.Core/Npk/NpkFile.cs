@@ -52,7 +52,7 @@ public sealed class NpkFile : IArchiveReader
 
         Log.Info($"Opening NPK file: {filePath}");
 
-        _stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        _stream = SharedFile.OpenRead(filePath);
 
         ReadHeader();
         ReadIndices();
@@ -320,6 +320,12 @@ public sealed class NpkFile : IArchiveReader
     }
 
     /// <summary>
+    /// Hash mode 3 decrypts payloads with a single ARC4 keystream that advances
+    /// per entry, so those archives must be decoded in index order.
+    /// </summary>
+    public bool CanDecodeConcurrently => HashMode != 3;
+
+    /// <summary>
     /// Loads an entry into the entry cache using the archive's own stream.
     /// </summary>
     public NpkEntry LoadEntry(int index) => LoadEntry(index, _stream);
@@ -328,6 +334,25 @@ public sealed class NpkFile : IArchiveReader
     /// Loads an entry into the entry cache (load_entry).
     /// </summary>
     public NpkEntry LoadEntry(int index, Stream stream)
+    {
+        var entry = DecodeEntry(index, (offset, buffer) =>
+        {
+            stream.Seek(offset, SeekOrigin.Begin);
+            stream.ReadExactly(buffer);
+        });
+        PublishEntry(index, entry);
+        return entry;
+    }
+
+    /// <summary>
+    /// Decodes an entry from the archive stream without caching it.
+    /// </summary>
+    public NpkEntry DecodeEntry(int index) => DecodeEntry(index, ReadPayloadAt);
+
+    /// <summary>Publishes a decoded entry into the entry cache.</summary>
+    public void PublishEntry(int index, NpkEntry entry) => Entries[index] = entry;
+
+    private NpkEntry DecodeEntry(int index, Action<long, byte[]> readPayload)
     {
         var entry = new NpkEntry();
         var idx = Indices[index];
@@ -343,7 +368,7 @@ public sealed class NpkFile : IArchiveReader
         entry.FileStructure = idx.FileStructure;
         entry.Filename = idx.Filename;
 
-        LoadEntryData(entry, stream);
+        LoadEntryData(entry, readPayload);
 
         // Update filename with extension.
         // For NXFN-backed names, keep an existing extension, otherwise append the detected one.
@@ -353,18 +378,31 @@ public sealed class NpkFile : IArchiveReader
             entry.Filename = $"{entry.Filename}.{entry.Extension}";
         }
 
-        // Store in the cache
         entry.State = NpkEntryState.Cached;
-        Entries[index] = entry;
         return entry;
     }
 
-    private void LoadEntryData(NpkEntry entry, Stream stream)
+    private void ReadPayloadAt(long offset, byte[] buffer)
     {
-        stream.Seek(entry.FileOffset, SeekOrigin.Begin);
+        var handle = _stream.SafeFileHandle;
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = RandomAccess.Read(handle, buffer.AsSpan(total), offset + total);
+            if (read <= 0)
+            {
+                throw new EndOfStreamException(
+                    $"{FilePath}: unexpected end of data at 0x{offset + total:X} while reading an entry");
+            }
 
+            total += read;
+        }
+    }
+
+    private void LoadEntryData(NpkEntry entry, Action<long, byte[]> readPayload)
+    {
         entry.Data = new byte[entry.FileLength];
-        stream.ReadExactly(entry.Data);
+        readPayload(entry.FileOffset, entry.Data);
 
         if (FileType == NpkFileType.Expk && _keyGenerator is not null)
         {

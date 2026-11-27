@@ -17,7 +17,12 @@ public static class Decompression
     private static int _rotorFailureCount;
     private static readonly Lock RotorFailureGate = new();
 
-    private static readonly Rotor RotorInstance = CreateRotor();
+    [ThreadStatic]
+    private static Rotor? _threadRotor;
+
+    // Rotor.Decrypt resets its positions per call but evolves them in place, so a
+    // rotor shared between decode workers would interleave their state.
+    private static Rotor RotorInstance => _threadRotor ??= CreateRotor();
 
     /// <summary>Builds the rotor instance used by ROTOR-packed payloads (init_rotor).</summary>
     public static Rotor CreateRotor()
