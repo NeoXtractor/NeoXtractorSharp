@@ -362,7 +362,10 @@ following as important architectural constraints:
   coordinates the entry scan and initial Wwise mapping. It requests
   `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)` workers. The loader
   limits effective concurrency to the pending work and reader capability.
-  The scan stores metadata and releases the entry payloads.
+  The scan stores metadata and records the Biped Head match from each
+  available payload before release. Keep this filter based on the
+  recorded result so changing the filter neither reloads the archive
+  nor touches the reader on the UI thread.
 - The desktop's `ArchiveSession` owns the reader and runs background
   reload and export work serially. Publish a preview's decoded payload
   on the UI thread after verifying that its archive and row still exist.

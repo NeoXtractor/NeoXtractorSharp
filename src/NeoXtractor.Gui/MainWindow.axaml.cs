@@ -68,6 +68,8 @@ public partial class MainWindow : Window
     private string _exportTitle = string.Empty;
     private int _exportGeneration;
     private EntryRow? _currentRow;
+    private CancellationTokenSource? _previewLoadCancellation;
+    private HashSet<NpkEntry> _bipedHeadEntries = new(ReferenceEqualityComparer.Instance);
 
     public MainWindow()
     {
@@ -357,7 +359,7 @@ public partial class MainWindow : Window
             LoadingProgressBar.IsIndeterminate = false;
             LoadingProgressBar.Maximum = Math.Max(1, reader.FileCount);
             var total = reader.FileCount;
-            await Task.Run(
+            _bipedHeadEntries = await Task.Run(
                 () => ArchiveScan.LoadEntries(reader, cancellation.Token, done =>
                 {
                     Dispatcher.UIThread.Post(() =>
@@ -467,40 +469,14 @@ public partial class MainWindow : Window
     private void RefreshRowName(EntryRow row) => UpdateRowAfterLoad(row.Row);
 
     /// <summary>
-    /// Entries are stored metadata-only after the initial scan, so anything that
-    /// needs the payload (viewers, extraction, deep filters) reloads it here.
-    /// </summary>
-    private NpkEntry? EnsureRowData(EntryRow? row)
-    {
-        if (row?.Entry is null || CurrentArchive is null)
-        {
-            return row?.Entry;
-        }
-        if (!row.Entry.DataReleased)
-        {
-            return row.Entry;
-        }
-        try
-        {
-            var entry = CurrentArchive.LoadEntry(row.Row);
-            ApplyReloadedEntry(row, entry);
-            return entry;
-        }
-        catch (Exception exception)
-        {
-            Log.Error($"Failed to reload entry {row.Row}: {exception.Message}");
-            return null;
-        }
-    }
-
-    /// <summary>
     /// Payload reload for interactive paths; the read runs off the UI thread and
     /// the row is updated after it completes.
     /// </summary>
-    private async Task<NpkEntry?> EnsureRowDataAsync(EntryRow? row)
+    private async Task<NpkEntry?> EnsureRowDataAsync(EntryRow? row, CancellationToken cancellationToken = default)
     {
         var session = _session;
-        if (row?.Entry is null || session is null || IsArchiveBusy || !IsCurrentRow(row))
+        if (row?.Entry is null || session is null || IsArchiveBusy || !IsCurrentRow(row) ||
+            cancellationToken.IsCancellationRequested)
         {
             return null;
         }
@@ -510,8 +486,13 @@ public partial class MainWindow : Window
         }
         try
         {
-            var entry = await session.RunAsync((reader, _) => reader.DecodeEntry(row.Row));
-            if (!ReferenceEquals(_session, session) || IsArchiveBusy || !IsCurrentRow(row))
+            var (entry, hasBipedHead) = await session.RunAsync((reader, _) =>
+            {
+                var decoded = reader.DecodeEntry(row.Row);
+                return (decoded, NpkEntryFilter.ContainsBipedHead(decoded.Data));
+            }, cancellationToken);
+            if (!ReferenceEquals(_session, session) || IsArchiveBusy || !IsCurrentRow(row) ||
+                cancellationToken.IsCancellationRequested)
             {
                 return null;
             }
@@ -521,10 +502,11 @@ public partial class MainWindow : Window
             }
 
             session.Reader.PublishEntry(row.Row, entry);
-            ApplyReloadedEntry(row, entry);
+            ApplyReloadedEntry(row, entry, hasBipedHead);
             return entry;
         }
-        catch (OperationCanceledException) when (!ReferenceEquals(_session, session))
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested ||
+            !ReferenceEquals(_session, session))
         {
             return null;
         }
@@ -538,12 +520,22 @@ public partial class MainWindow : Window
     private bool IsCurrentRow(EntryRow row) =>
         row.Row >= 0 && row.Row < _allRows.Count && ReferenceEquals(_allRows[row.Row], row);
 
-    private void ApplyReloadedEntry(EntryRow row, NpkEntry entry)
+    private void ApplyReloadedEntry(EntryRow row, NpkEntry entry, bool hasBipedHead)
     {
-        var wasUnavailable = row.Entry?.FormatMetadata.ContainsKey("load_error") == true;
-        if (!wasUnavailable && row.Entry is { } previous && !string.IsNullOrEmpty(previous.Filename))
+        var previous = row.Entry;
+        var wasUnavailable = previous?.FormatMetadata.ContainsKey("load_error") == true;
+        if (previous is not null)
         {
-            entry.Filename = previous.Filename;
+            if (!wasUnavailable && !string.IsNullOrEmpty(previous.Filename))
+            {
+                entry.Filename = previous.Filename;
+            }
+
+            _bipedHeadEntries.Remove(previous);
+        }
+        if (hasBipedHead)
+        {
+            _bipedHeadEntries.Add(entry);
         }
 
         row.Entry = entry;
@@ -599,14 +591,10 @@ public partial class MainWindow : Window
     private void RefreshVisibleRows()
     {
         _visibleRows.Clear();
-        var needsPayload = _filter.FilterType == NpkEntryFileCategories.Mesh && _filter.MeshBipedHead;
         foreach (var row in _allRows)
         {
-            if (needsPayload && !IsArchiveBusy)
-            {
-                EnsureRowData(row);
-            }
-            row.IsVisible = _filter.IsVisible(row);
+            var hasBipedHead = _filter.RequiresBipedHead && row.Entry is { } entry && _bipedHeadEntries.Contains(entry);
+            row.IsVisible = _filter.IsVisible(row, hasBipedHead);
             if (row.IsVisible)
             {
                 _visibleRows.Add(row);
@@ -620,27 +608,39 @@ public partial class MainWindow : Window
 
     private async void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_listLocked || IsArchiveBusy)
-        {
-            return;
-        }
-        if (NpkFileListBox.SelectedItem is not EntryRow row || row.Entry is null)
-        {
-            return;
-        }
-        var entry = await EnsureRowDataAsync(row);
-        if (entry is null || IsArchiveBusy || !ReferenceEquals(NpkFileListBox.SelectedItem, row))
+        _previewLoadCancellation?.Cancel();
+        if (_listLocked || IsArchiveBusy ||
+            NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
         {
             return;
         }
 
-        if (_currentRow is not null && _currentRow != row)
+        using var cancellation = new CancellationTokenSource();
+        _previewLoadCancellation = cancellation;
+        try
         {
-            _currentRow.State = NpkEntryState.Cached;
+            var entry = await EnsureRowDataAsync(row, cancellation.Token);
+            if (entry is null || cancellation.IsCancellationRequested || IsArchiveBusy ||
+                !ReferenceEquals(NpkFileListBox.SelectedItem, row))
+            {
+                return;
+            }
+
+            if (_currentRow is not null && _currentRow != row)
+            {
+                _currentRow.State = NpkEntryState.Cached;
+            }
+            row.State = NpkEntryState.PrimaryLoad;
+            _currentRow = row;
+            await Preview.SetFileAsync(entry);
         }
-        row.State = NpkEntryState.PrimaryLoad;
-        _currentRow = row;
-        await Preview.SetFileAsync(entry);
+        finally
+        {
+            if (ReferenceEquals(_previewLoadCancellation, cancellation))
+            {
+                _previewLoadCancellation = null;
+            }
+        }
     }
 
     private async void OnListDoubleTapped(object? sender, TappedEventArgs e)
@@ -989,6 +989,8 @@ public partial class MainWindow : Window
     {
         var session = _session;
         _session = null;
+        _previewLoadCancellation?.Cancel();
+        _bipedHeadEntries.Clear();
 
         foreach (var window in _viewerWindows.Values.ToList())
         {

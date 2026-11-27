@@ -1,6 +1,8 @@
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Mapping;
+using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Wpk;
+using NeoXtractor.Gui.Filter;
 
 namespace NeoXtractor.Gui.Archives;
 
@@ -8,12 +10,16 @@ internal static class ArchiveScan
 {
     private const long CollectionThresholdBytes = 256L * 1024 * 1024;
 
-    public static void LoadEntries(IArchiveReader reader, CancellationToken cancellationToken, Action<int> reportProgress)
+    public static HashSet<NpkEntry> LoadEntries(
+        IArchiveReader reader, CancellationToken cancellationToken, Action<int> reportProgress)
     {
+        var matches = new HashSet<NpkEntry>(ReferenceEqualityComparer.Instance);
         var indices = new int[reader.FileCount];
         for (var i = 0; i < indices.Length; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             indices[i] = i;
+            RememberBipedHead(reader.FindEntryById(i));
         }
 
         var published = 0;
@@ -23,7 +29,9 @@ internal static class ArchiveScan
         {
             // Payloads become reclaimable after publication. Keep the existing collection
             // threshold for long scans that release many large arrays.
-            releasedBytes += reader.FindEntryById(index)?.FileOriginalLength ?? 0;
+            var entry = reader.FindEntryById(index);
+            RememberBipedHead(entry);
+            releasedBytes += entry?.FileOriginalLength ?? 0;
             if (releasedBytes > CollectionThresholdBytes)
             {
                 releasedBytes = 0;
@@ -35,6 +43,15 @@ internal static class ArchiveScan
                 reportProgress(published);
             }
         });
+        return matches;
+
+        void RememberBipedHead(NpkEntry? entry)
+        {
+            if (entry is not null && NpkEntryFilter.ContainsBipedHead(entry.Data))
+            {
+                matches.Add(entry);
+            }
+        }
     }
 
     public static IWwiseMapping? LoadWwiseMapping(

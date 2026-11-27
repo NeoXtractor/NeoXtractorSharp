@@ -11,7 +11,8 @@ internal sealed class ArchiveSession(IArchiveReader reader) : IAsyncDisposable
 
     public IArchiveReader Reader { get; } = reader;
 
-    public Task<T> RunAsync<T>(Func<IArchiveReader, CancellationToken, T> operation)
+    public Task<T> RunAsync<T>(
+        Func<IArchiveReader, CancellationToken, T> operation, CancellationToken cancellationToken = default)
     {
         lock (_gate)
         {
@@ -22,6 +23,7 @@ internal sealed class ArchiveSession(IArchiveReader reader) : IAsyncDisposable
             {
                 await previous.ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 return operation(Reader, token);
             });
 

@@ -19,7 +19,16 @@ public sealed class NpkEntryFilter
 
     public bool MeshBipedHead { get; set; }
 
-    public bool IsVisible(EntryRow row)
+    internal bool RequiresBipedHead => FilterType == NpkEntryFileCategories.Mesh && MeshBipedHead;
+
+    public bool IsVisible(EntryRow row) =>
+        MatchesMetadata(row) && (!RequiresBipedHead ||
+            (row.Entry is { } entry && ContainsBipedHead(entry.Data)));
+
+    internal bool IsVisible(EntryRow row, bool hasBipedHead) =>
+        MatchesMetadata(row) && (!RequiresBipedHead || hasBipedHead);
+
+    private bool MatchesMetadata(EntryRow row)
     {
         var entry = row.Entry;
         var isSlot = entry?.IsSlotFile ?? false;
@@ -67,17 +76,29 @@ public sealed class NpkEntryFilter
             category = Detection.GetFileCategory(extension);
         }
 
-        if (!string.Equals(FilterType, category, StringComparison.Ordinal))
+        return string.Equals(FilterType, category, StringComparison.Ordinal);
+    }
+
+    internal static bool ContainsBipedHead(ReadOnlySpan<byte> data)
+    {
+        var marker = "biped head"u8;
+        while (data.Length >= marker.Length)
         {
-            return false;
+            var start = data[..(data.Length - marker.Length + 1)].IndexOfAny((byte)'b', (byte)'B');
+            if (start < 0)
+            {
+                return false;
+            }
+
+            if (Ascii.EqualsIgnoreCase(data.Slice(start, marker.Length), marker))
+            {
+                return true;
+            }
+
+            data = data[(start + 1)..];
         }
 
-        if (FilterType == NpkEntryFileCategories.Mesh && MeshBipedHead)
-        {
-            return entry is not null && RansackAgent(entry.Data, "biped head");
-        }
-
-        return true;
+        return false;
     }
 
     public static bool RansackAgent(byte[] data, string search)

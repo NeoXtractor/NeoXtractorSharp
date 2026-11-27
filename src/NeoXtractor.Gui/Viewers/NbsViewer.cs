@@ -33,6 +33,7 @@ public sealed class NbsViewer : ViewerBase
     private double _duration;
     private bool _suppressSlider;
     private bool _playerReady;
+    private int _loadGeneration;
 
     public NbsViewer()
     {
@@ -129,9 +130,17 @@ public sealed class NbsViewer : ViewerBase
             return false;
         }
 
-        _mediaPlayer = new MediaPlayer(_sharedLibVlc);
-        _mediaPlayer.EndReached += (_, _) => Dispatcher.UIThread.Post(Stop);
-        _videoView.MediaPlayer = _mediaPlayer;
+        var generation = _loadGeneration;
+        var player = new MediaPlayer(_sharedLibVlc);
+        player.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (generation == _loadGeneration && ReferenceEquals(_mediaPlayer, player))
+            {
+                Stop();
+            }
+        });
+        _mediaPlayer = player;
+        _videoView.MediaPlayer = player;
         _playerReady = true;
         SetVolume();
         return true;
@@ -146,11 +155,20 @@ public sealed class NbsViewer : ViewerBase
     public override async Task SetFileAsync(NpkEntry entry)
     {
         Rewind();
-        ApplyPrepared(await Task.Run(() => Prepare(entry)));
+        var generation = _loadGeneration;
+        var prepared = await Task.Run(() => Prepare(entry));
+        if (generation != _loadGeneration)
+        {
+            TryDeleteFile(prepared.PreviewPath);
+            return;
+        }
+
+        ApplyPrepared(prepared);
     }
 
     private void Rewind()
     {
+        _loadGeneration++;
         Stop();
         ReleasePlayer();
         DeletePreview();
@@ -172,7 +190,7 @@ public sealed class NbsViewer : ViewerBase
         }
         catch (Exception exception)
         {
-            try { File.Delete(path); } catch { /* Best-effort cleanup after a failed write. */ }
+            TryDeleteFile(path);
             throw new NotSupportedException($"Cannot prepare this .nbs file: {exception.Message}");
         }
 
@@ -220,9 +238,7 @@ public sealed class NbsViewer : ViewerBase
 
     public override void UnloadFile()
     {
-        Stop();
-        ReleasePlayer();
-        DeletePreview();
+        Rewind();
         _video = null;
         _ivfBytes = null;
         _info.Text = "No video loaded.";
@@ -234,7 +250,6 @@ public sealed class NbsViewer : ViewerBase
         _export.IsEnabled = false;
         _ivf.IsEnabled = false;
         _audio.IsEnabled = false;
-        DeletePreview();
     }
 
     private void TogglePlay()
@@ -354,15 +369,15 @@ public sealed class NbsViewer : ViewerBase
         {
             return;
         }
-        try
-        {
-            File.Delete(_previewPath);
-        }
-        catch
-        {
-            // Temp files are best-effort cleanup.
-        }
+        TryDeleteFile(_previewPath);
         _previewPath = null;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private async Task ExportAsync(string kind)

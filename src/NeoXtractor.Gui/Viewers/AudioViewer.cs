@@ -65,7 +65,14 @@ public sealed class AudioViewer : ViewerBase
     public override async Task SetFileAsync(NpkEntry entry)
     {
         UnloadFile();
+        var generation = _generation;
         var prepared = await Task.Run(() => Prepare(entry));
+        if (generation != _generation)
+        {
+            TryDeleteFile(prepared.Path);
+            return;
+        }
+
         ApplyPrepared(prepared);
     }
 
@@ -87,7 +94,7 @@ public sealed class AudioViewer : ViewerBase
         try { File.WriteAllBytes(path, converted); }
         catch (Exception exception)
         {
-            try { File.Delete(path); } catch { /* Best-effort cleanup after a failed write. */ }
+            TryDeleteFile(path);
             throw new NotSupportedException($"Failed to prepare audio: {exception.Message}", exception);
         }
 
@@ -231,8 +238,15 @@ public sealed class AudioViewer : ViewerBase
     private void DeleteTemporaryFile()
     {
         if (_temporaryAudio is null) return;
-        try { File.Delete(_temporaryAudio); } catch { /* Best-effort cleanup. */ }
+        TryDeleteFile(_temporaryAudio);
         _temporaryAudio = null;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private async Task ExportAsync()

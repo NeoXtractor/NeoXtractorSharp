@@ -46,6 +46,7 @@ public sealed class TextureViewer : ViewerBase
 
     private ImageData? _texture;
     private Bitmap? _bitmap;
+    private int _loadGeneration;
 
     public TextureViewer()
     {
@@ -102,6 +103,7 @@ public sealed class TextureViewer : ViewerBase
 
     public override void SetFile(NpkEntry entry)
     {
+        _loadGeneration++;
         var extension = ValidateExtension(entry);
         _message.Text = "Loading image...";
         _message.IsVisible = true;
@@ -121,19 +123,29 @@ public sealed class TextureViewer : ViewerBase
 
     public override async Task SetFileAsync(NpkEntry entry)
     {
+        var generation = ++_loadGeneration;
         var extension = ValidateExtension(entry);
         _message.Text = "Loading image...";
         _message.IsVisible = true;
+        ImageData texture;
         try
         {
-            _texture = await Task.Run(() => ConvertEntry(entry.Data, extension));
+            texture = await Task.Run(() => ConvertEntry(entry.Data, extension));
         }
         catch (Exception exception)
         {
-            ShowLoadError(exception);
+            if (generation == _loadGeneration)
+            {
+                ShowLoadError(exception);
+            }
             return;
         }
 
+        if (generation != _loadGeneration)
+        {
+            return;
+        }
+        _texture = texture;
         ShowLoaded();
         await ApplyModifiersAsync();
     }
@@ -166,6 +178,7 @@ public sealed class TextureViewer : ViewerBase
 
     public override void UnloadFile()
     {
+        _loadGeneration++;
         _texture = null;
         _bitmap?.Dispose();
         _bitmap = null;
@@ -229,17 +242,23 @@ public sealed class TextureViewer : ViewerBase
         {
             return;
         }
-        ShowBitmap(RenderModifiers(CaptureModifiers()));
+        ShowBitmap(RenderModifiers(_texture, CaptureModifiers()));
     }
 
     private async Task ApplyModifiersAsync()
     {
-        if (_texture is null)
+        if (_texture is not { } texture)
         {
             return;
         }
+
+        var generation = _loadGeneration;
         var modifiers = CaptureModifiers();
-        ShowBitmap(await Task.Run(() => RenderModifiers(modifiers)));
+        var png = await Task.Run(() => RenderModifiers(texture, modifiers));
+        if (generation == _loadGeneration && modifiers == CaptureModifiers())
+        {
+            ShowBitmap(png);
+        }
     }
 
     private (bool ShowAlpha, double R, double G, double B) CaptureModifiers() =>
@@ -252,9 +271,9 @@ public sealed class TextureViewer : ViewerBase
     /// Channel filtering and PNG encoding for the current texture. The check
     /// states arrive as plain values so this stays safe to run on a worker.
     /// </summary>
-    private byte[] RenderModifiers((bool ShowAlpha, double R, double G, double B) modifiers)
+    private static byte[] RenderModifiers(
+        ImageData texture, (bool ShowAlpha, double R, double G, double B) modifiers)
     {
-        var texture = _texture!;
         // Same semantics as core image modifiers: unchecking a colour channel
         // zeroes it, while unchecking alpha forces full opacity (the alpha
         // channel is ignored rather than made transparent).
