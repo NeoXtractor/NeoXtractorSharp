@@ -12,6 +12,7 @@ public static class NpkPayloadProcessing
     {
         // Continuously strip simple wrappers and unpack nested payloads.
         entry.UnwrapLayers.Clear();
+        string? outputFilename = null;
         var seenSignatures = new HashSet<(int, byte[])>(new ByteArrayKeyComparer());
         const int maxLayers = 32;
         for (var layer = 0; layer < maxLayers; layer++)
@@ -83,6 +84,13 @@ public static class NpkPayloadProcessing
             if (gameLayer is not null)
             {
                 entry.Data = gameLayer.Data;
+                outputFilename = gameLayer.OutputFilename ?? outputFilename;
+                if (gameLayer.IsEncrypted)
+                {
+                    entry.DataFlags |= ArchiveEntryDataFlags.Encrypted;
+                    ApplyFilename(entry, outputFilename);
+                    return;
+                }
                 entry.UnwrapLayers.Add(gameLayer.Name);
                 continue;
             }
@@ -102,10 +110,26 @@ public static class NpkPayloadProcessing
             entry.DataFlags |= ArchiveEntryDataFlags.Text;
         }
 
-        entry.Extension = Detection.GetExt(entry.Data, entry.DataFlags);
+        if (outputFilename is null)
+        {
+            entry.Extension = Detection.GetExt(entry.Data, entry.DataFlags);
+        }
+        else
+        {
+            ApplyFilename(entry, outputFilename);
+        }
         var category = Detection.GetFileCategory(entry.Extension);
 
         Log.Debug($"Entry {entry.Filename}: {category}");
+    }
+
+    private static void ApplyFilename(ArchiveEntry entry, string? filename)
+    {
+        if (filename is not null)
+        {
+            entry.Filename = filename;
+            entry.Extension = Path.GetExtension(filename).TrimStart('.');
+        }
     }
 
     private sealed class ByteArrayKeyComparer : IEqualityComparer<(int, byte[])>

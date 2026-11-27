@@ -1,7 +1,7 @@
 using NeoXtractor.Core.Archives;
 using System.Diagnostics;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
+using NeoXtractor.Core.Python;
 using NeoXtractor.Core.Audio.Wwise.Mapping;
 using NeoXtractor.Core.Mapping;
 

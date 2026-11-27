@@ -7,7 +7,8 @@ public interface INpkExtension
 
     string? FindEntryPath(ulong signature) => null;
 
-    NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data) => null;
+    NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data, string? configuredPath = null) => null;
 }
 
-public sealed record NpkPayloadLayer(string Name, byte[] Data);
+/// <summary>The result of recognizing a game-specific payload wrapper.</summary>
+public sealed record NpkPayloadLayer(string Name, byte[] Data, string? OutputFilename = null, bool IsEncrypted = false);

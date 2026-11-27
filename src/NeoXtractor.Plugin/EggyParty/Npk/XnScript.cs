@@ -36,9 +36,9 @@ internal static class XnScript
         return true;
     }
 
-    public static byte[]? TryDecode(byte[] data, int compressedSize, int decodedSize, string path)
+    public static byte[]? TryDecode(byte[] data, int compressedSize, int decodedSize, string scriptStem)
     {
-        var module = NormalizeModulePath(path);
+        var module = scriptStem.Replace('/', '.').Replace('\\', '.');
         Span<byte> key = stackalloc byte[32];
         HKDF.DeriveKey(HashAlgorithmName.SHA256, KeyMaterial, key,
             Encoding.UTF8.GetBytes(module), "neox-py-encrypt-v2"u8);
@@ -82,16 +82,17 @@ internal static class XnScript
         }
     }
 
-    private static string NormalizeModulePath(string path)
+    public static string GetScriptStem(string path)
     {
-        if (path.EndsWith(".nxs", StringComparison.Ordinal) || path.EndsWith(".pyc", StringComparison.Ordinal))
+        if (path.EndsWith(".nxs", StringComparison.OrdinalIgnoreCase)
+            || path.EndsWith(".pyc", StringComparison.OrdinalIgnoreCase))
         {
             path = path[..^4];
         }
-        else if (path.EndsWith(".py", StringComparison.Ordinal))
+        else if (path.EndsWith(".py", StringComparison.OrdinalIgnoreCase))
         {
             path = path[..^3];
         }
-        return path.Replace('/', '.').Replace('\\', '.');
+        return path;
     }
 }

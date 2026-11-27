@@ -98,6 +98,7 @@ internal static class Program
               neoxtractor-cli wwiseindex convert <input> [-o <output>]
               neoxtractor-cli wwiseindex info <bin>
               neoxtractor-cli wwiseindex build <events.py|json> [-o <bin>]
+              neoxtractor-cli eggyparty-script-paths <android-script.npk> [-o <config.json>]
               neoxtractor-cli selftest [--vectors <vectors.json>]
               neoxtractor-cli --version
 
@@ -449,6 +450,7 @@ internal static class Program
         });
         var exported = 0;
         var failed = 0;
+        var encrypted = 0;
 
         for (var i = 0; i < npk.FileCount; i++)
         {
@@ -466,6 +468,10 @@ internal static class Program
                 var name = SanitizeRelativePath(entry.GetExportFilename(decoded));
                 var target = Path.Combine(outputDir, name);
                 entry.SaveToFile(target, decoded);
+                if (entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted))
+                {
+                    encrypted++;
+                }
                 exported++;
                 if (exported % 100 == 0)
                 {
@@ -480,6 +486,10 @@ internal static class Program
         }
 
         Console.WriteLine($"Done: {exported} extracted, {failed} failed -> {outputDir}");
+        if (encrypted > 0)
+        {
+            Console.WriteLine($"Encrypted payloads preserved: {encrypted}");
+        }
         return failed > 0 ? 1 : 0;
     }
 

@@ -14,7 +14,7 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
 
     public string? FindEntryPath(ulong signature) => ScriptPaths.Value.GetValueOrDefault($"0x{signature:x}");
 
-    public NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data)
+    public NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data, string? configuredPath = null)
     {
         if (!data.AsSpan().StartsWith("XN"u8))
         {
@@ -24,29 +24,28 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
         var knownPath = FindEntryPath(signature);
         if (!XnScript.TryReadHeader(data, out var compressedSize, out var decodedSize))
         {
-            if (knownPath is not null || entryPath.EndsWith(".nxs", StringComparison.Ordinal))
+            if (knownPath is not null || entryPath.EndsWith(".nxs", StringComparison.OrdinalIgnoreCase)
+                || configuredPath?.EndsWith(".nxs", StringComparison.OrdinalIgnoreCase) == true)
             {
                 throw new InvalidDataException($"Invalid EggyParty XN header for entry 0x{signature:x}.");
             }
             return null;
         }
 
-        var path = IsSignatureName(entryPath, signature) ? knownPath : entryPath;
-        if (path is null)
+        foreach (var path in new[] { configuredPath, entryPath, knownPath }.Distinct(StringComparer.Ordinal))
         {
-            throw new InvalidDataException(
-                $"EggyParty XN entry 0x{signature:x} requires a script path in entry_signature_name_map.");
+            if (string.IsNullOrWhiteSpace(path) || IsSignatureName(path, signature))
+            {
+                continue;
+            }
+            var stem = XnScript.GetScriptStem(path);
+            if (XnScript.TryDecode(data, compressedSize, decodedSize, stem) is { } decoded)
+            {
+                return new NpkPayloadLayer("XN", decoded, stem.Replace('\\', '/') + ".pyc");
+            }
         }
 
-        var decoded = XnScript.TryDecode(data, compressedSize, decodedSize, path);
-        if (decoded is null && knownPath is not null && !string.Equals(path, knownPath, StringComparison.Ordinal))
-        {
-            decoded = XnScript.TryDecode(data, compressedSize, decodedSize, knownPath);
-        }
-        return decoded is not null
-            ? new NpkPayloadLayer("XN", decoded)
-            : throw new InvalidDataException(
-                $"Could not decode EggyParty XN entry 0x{signature:x} using script path '{path}'.");
+        return new NpkPayloadLayer("XN", data, $"0x{signature:x}.nxs", IsEncrypted: true);
     }
 
     private static bool IsSignatureName(string path, ulong signature) =>

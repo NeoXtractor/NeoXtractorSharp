@@ -21,4 +21,5 @@ public sealed class EggyPartyPlugin : GamePlugin
     public override INpkExtension NpkExtension { get; } = new EggyPartyNpkExtension();
     public override IMeshParser MeshParser { get; } = new EggyPartyMeshParser();
     public override IGameSelfTest SelfTest { get; } = new EggyPartySelfTest();
+    public override IReadOnlyList<IGameCommand> Commands { get; } = [new ScriptPathsCommand()];
 }

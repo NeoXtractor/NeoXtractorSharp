@@ -58,7 +58,7 @@ internal sealed class PatchArchive(string filePath, string archiveType, List<Pat
 
         NpkPayloadProcessing.Process(entry, row.Path,
             (resource, path) => NpkExtension.UnwrapPayload(resource.FileSignature, path, resource.Data));
-        if (string.IsNullOrEmpty(Path.GetExtension(entry.Filename)) || entry.UnwrapLayers.Contains("XN"))
+        if (string.IsNullOrEmpty(Path.GetExtension(entry.Filename)))
         {
             entry.Filename = Path.ChangeExtension(entry.Filename, entry.Extension);
         }

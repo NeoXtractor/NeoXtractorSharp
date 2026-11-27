@@ -196,9 +196,19 @@ smallest useful extraction within the current solution.
   desktop mapping dialogs in the associated UI companion.
 - `Formats/` owns format-processor contracts, registration, and plugin
   loading. Concrete format parsing belongs in the appropriate domain.
+- `Python/` reads shared Python bytecode structures. Recover source paths
+  from the top-level marshal code object and keep game-specific naming
+  and cryptography in the plugin.
 - `Mesh/` parsers produce the shared mesh data model. Game-specific mesh parsers
   use `IMeshParser`. Use `INpkExtension` for game-specific NPK indexes, path
   lookup, and wrappers. Core owns bounds checks and the shared wrapper loop.
+- NXPK name sidecars must match the archive's stored index byte for byte.
+  Accept only the fixed data layout and fill gaps in the inline name table.
+  EggyParty XN key derivation needs the original module path with matching
+  case. Preserve unresolved XN payloads as encrypted `.nxs` files.
+  `eggyparty-script-paths <android-script.npk> -o <config.json>` builds an
+  `entry_signature_name_map` from a matching Android archive for use with
+  CLI `--config` or desktop configuration import.
 - Game-specific archive formats implement `IArchiveProvider` in their plugin.
   `ArchiveFactory` and the desktop file picker discover providers. The
   EggyParty plugin opens NXPP manifests with adjacent shard files and replays

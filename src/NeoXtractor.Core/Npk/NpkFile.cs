@@ -214,7 +214,7 @@ public sealed class NpkFile : IArchiveReader
         _stream.ReadExactly(stored);
         if (compression == 0)
         {
-            return SplitNames(stored);
+            return SplitNames(stored, keepEmpty: true);
         }
 
         try
@@ -232,7 +232,7 @@ public sealed class NpkFile : IArchiveReader
                 remaining -= chunk.Length;
             }
             return zlib.ReadByte() == -1
-                ? SplitNames(decoded.GetBuffer().AsSpan(0, (int)decoded.Length))
+                ? SplitNames(decoded.GetBuffer().AsSpan(0, (int)decoded.Length), keepEmpty: true)
                 : [];
         }
         catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
@@ -255,13 +255,13 @@ public sealed class NpkFile : IArchiveReader
         return SplitNames(data);
     }
 
-    private static string[] SplitNames(ReadOnlySpan<byte> data)
+    private static string[] SplitNames(ReadOnlySpan<byte> data, bool keepEmpty = false)
     {
         var names = new List<string>();
         foreach (var range in data.Split((byte)0))
         {
             var name = data[range];
-            if (!name.IsEmpty)
+            if (keepEmpty || !name.IsEmpty)
             {
                 names.Add(Encoding.UTF8.GetString(name));
             }
@@ -279,6 +279,9 @@ public sealed class NpkFile : IArchiveReader
         var indexData = new byte[FileCount * InfoSize];
         _stream.Position = IndexOffset;
         _stream.ReadExactly(indexData);
+        var companionNames = FileType == NpkFileType.Nxpk
+            ? NpkNameSidecar.Read(FilePath, indexData, FileCount)
+            : [];
         if (FileType == NpkFileType.Expk)
         {
             _keyGenerator = new ExpkKeyGenerator();
@@ -309,9 +312,10 @@ public sealed class NpkFile : IArchiveReader
                 ZipFlag = new CompressionType(zipFlag),
                 EncryptFlag = new DecryptionType(encryptFlag),
             };
-            index.Filename = i < names.Length
-                ? names[i]
-                : indexExtension?.FindEntryPath(index.FileSignature) ?? $"0x{index.FileSignature:x}";
+            var archiveName = i < names.Length && !string.IsNullOrEmpty(names[i]) ? names[i] : null;
+            var companionName = i < companionNames.Length ? companionNames[i] : null;
+            index.Filename = archiveName ?? companionName ?? indexExtension?.FindEntryPath(index.FileSignature)
+                ?? $"0x{index.FileSignature:x}";
 
             Log.Debug($"Index {i}: {index.GetInfo()}");
             _indices.Add(index);
@@ -586,15 +590,15 @@ public sealed class NpkFile : IArchiveReader
             }
         }
 
-        var entryPath = Options.EntryPaths?.GetValueOrDefault($"0x{entry.FileSignature:x}") ?? entry.Filename;
-        NpkPayloadProcessing.Process(entry, entryPath, UnwrapGamePayload);
+        NpkPayloadProcessing.Process(entry, entry.Filename, UnwrapGamePayload);
     }
 
-    private static NpkPayloadLayer? UnwrapGamePayload(ArchiveEntry entry, string entryPath)
+    private NpkPayloadLayer? UnwrapGamePayload(ArchiveEntry entry, string entryPath)
     {
+        var configuredPath = Options.EntryPaths?.GetValueOrDefault($"0x{entry.FileSignature:x}");
         foreach (var extension in Extensions.Value)
         {
-            if (extension.UnwrapPayload(entry.FileSignature, entryPath, entry.Data) is { } layer)
+            if (extension.UnwrapPayload(entry.FileSignature, entryPath, entry.Data, configuredPath) is { } layer)
             {
                 return layer;
             }

@@ -2,63 +2,51 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
-
-/// <summary>The subset of a marshalled code object needed by the path restorer.</summary>
-public sealed class MarshalCodeObject
-{
-    public string? Filename { get; set; }
-}
+namespace NeoXtractor.Core.Python;
 
 /// <summary>
 /// Minimal CPython marshal reader, used to recover the original source path
-/// (co_filename) of compiled .nxs modules (id5mapping/paths/path_restore.py).
-///
-/// Both code-object layouts are supported: the pre-3.11 one (with nlocals and
-/// varnames/freevars/cellvars) and the 3.11+ one (no nlocals, with
-/// localsplusnames/localspluskinds). The layout is chosen by a validated trial
-/// parse, so a wrong guess never yields a bogus filename.
+/// (co_filename) of compiled modules. Supports Python 2, 3.8–3.10 and 3.11+.
 /// </summary>
 public static class MarshalCodeReader
 {
+    private enum Layout { Py311, Py38, Py2 }
+
+    private sealed class MarshalCodeObject
+    {
+        public string? Filename { get; set; }
+    }
+
     /// <summary>Return the top-level co_filename, or null when the dump cannot be parsed.</summary>
     public static string? ReadFilename(byte[] data)
     {
-        if (data.Length < 2)
+        if (data.Length < 2 || (data[0] & 0x7F) != 'c')
         {
             return null;
         }
 
         string? candidate = null;
-        var bestAll = false;
-        foreach (var oldLayout in new[] { false, true })
+        foreach (var layout in Enum.GetValues<Layout>())
         {
-            Reader reader;
-            MarshalCodeObject? code;
             try
             {
-                reader = new Reader(data, oldLayout);
-                code = reader.ReadObject() as MarshalCodeObject;
+                var reader = new Reader(data, layout);
+                if (reader.ReadObject() is MarshalCodeObject { Filename: { } name })
+                {
+                    if (reader.Position == data.Length)
+                    {
+                        return name;
+                    }
+                    // Preserve the previous Python 3 fallback for dumps with trailing data.
+                    if (layout != Layout.Py2)
+                    {
+                        candidate ??= name;
+                    }
+                }
             }
-            catch (Exception)
+            catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
             {
-                continue;
-            }
-            if (code?.Filename is null)
-            {
-                continue;
-            }
-            var consumedAll = reader.Position == data.Length;
-            // Prefer a layout that consumes the whole dump; otherwise the
-            // modern layout wins because it is what current builds emit.
-            if (candidate is null || (consumedAll && !bestAll))
-            {
-                candidate = code.Filename;
-                bestAll = consumedAll;
-            }
-            if (bestAll)
-            {
-                break;
+                // Try the next code-object layout.
             }
         }
         return candidate;
@@ -67,20 +55,25 @@ public static class MarshalCodeReader
     private sealed class Reader
     {
         private readonly byte[] _data;
-        private readonly bool _oldLayout;
+        private readonly Layout _layout;
+        private readonly List<byte[]> _interned = [];
         private readonly List<object?> _refs = [];
         private int _position;
 
-        public Reader(byte[] data, bool oldLayout)
+        public Reader(byte[] data, Layout layout)
         {
             _data = data;
-            _oldLayout = oldLayout;
+            _layout = layout;
         }
 
         public int Position => _position;
 
-        public object? ReadObject()
+        public object? ReadObject(int depth = 0)
         {
+            if (depth >= 512)
+            {
+                throw new InvalidDataException("Marshal nesting exceeds the supported depth.");
+            }
             var typeByte = ReadByte();
             var hasRef = (typeByte & 0x80) != 0;
             var type = (char)(typeByte & 0x7F);
@@ -105,8 +98,12 @@ public static class MarshalCodeReader
                 case 'l':
                 {
                     var digits = ReadInt32();
-                    var count = Math.Abs(digits) * 2;
-                    var raw = ReadBytes(count);
+                    var count = Math.Abs((long)digits) * 2;
+                    if (count > _data.Length - _position)
+                    {
+                        throw new InvalidDataException("Invalid marshal long integer length.");
+                    }
+                    var raw = ReadBytes((int)count);
                     return Track(hasRef, new BigInteger(raw, isUnsigned: false, isBigEndian: false));
                 }
                 case 'f':
@@ -143,6 +140,10 @@ public static class MarshalCodeReader
                     var raw = ReadBytes(length);
                     if (type is 's' or 't')
                     {
+                        if (type == 't' && _layout == Layout.Py2)
+                        {
+                            _interned.Add(raw);
+                        }
                         return Track(hasRef, raw);
                     }
                     return Track(hasRef, Encoding.UTF8.GetString(raw));
@@ -156,7 +157,7 @@ public static class MarshalCodeReader
                 case '(':
                 case ')':
                 {
-                    var count = type == '(' ? (int)ReadUInt32() : ReadByte();
+                    var count = type == '(' ? ReadCollectionCount() : ReadByte();
                     var items = new List<object?>(count);
                     if (hasRef)
                     {
@@ -164,13 +165,13 @@ public static class MarshalCodeReader
                     }
                     for (var i = 0; i < count; i++)
                     {
-                        items.Add(ReadObject());
+                        items.Add(ReadObject(depth + 1));
                     }
                     return items;
                 }
                 case '[':
                 {
-                    var count = (int)ReadUInt32();
+                    var count = ReadCollectionCount();
                     var items = new List<object?>(count);
                     if (hasRef)
                     {
@@ -178,7 +179,7 @@ public static class MarshalCodeReader
                     }
                     for (var i = 0; i < count; i++)
                     {
-                        items.Add(ReadObject());
+                        items.Add(ReadObject(depth + 1));
                     }
                     return items;
                 }
@@ -191,20 +192,20 @@ public static class MarshalCodeReader
                     }
                     while (true)
                     {
-                        var key = ReadObject();
+                        var key = ReadObject(depth + 1);
                         if (key is null)
                         {
                             break;
                         }
                         items.Add(key);
-                        items.Add(ReadObject());
+                        items.Add(ReadObject(depth + 1));
                     }
                     return items;
                 }
                 case '<':
                 case '>':
                 {
-                    var count = (int)ReadUInt32();
+                    var count = ReadCollectionCount();
                     var items = new List<object?>(count);
                     if (hasRef)
                     {
@@ -212,7 +213,7 @@ public static class MarshalCodeReader
                     }
                     for (var i = 0; i < count; i++)
                     {
-                        items.Add(ReadObject());
+                        items.Add(ReadObject(depth + 1));
                     }
                     return items;
                 }
@@ -224,41 +225,53 @@ public static class MarshalCodeReader
                         _refs.Add(code);
                     }
                     ReadInt32(); // argcount
-                    ReadInt32(); // posonlyargcount
-                    ReadInt32(); // kwonlyargcount
-                    if (_oldLayout)
+                    if (_layout != Layout.Py2)
+                    {
+                        ReadInt32(); // posonlyargcount
+                        ReadInt32(); // kwonlyargcount
+                    }
+                    if (_layout != Layout.Py311)
                     {
                         ReadInt32(); // nlocals
                     }
                     ReadInt32(); // stacksize
                     ReadInt32(); // flags
-                    ReadObject(); // code
-                    ReadObject(); // consts
-                    ReadObject(); // names
-                    if (_oldLayout)
+                    ReadObject(depth + 1); // code
+                    ReadObject(depth + 1); // consts
+                    ReadObject(depth + 1); // names
+                    if (_layout != Layout.Py311)
                     {
-                        ReadObject(); // varnames
-                        ReadObject(); // freevars
-                        ReadObject(); // cellvars
+                        ReadObject(depth + 1); // varnames
+                        ReadObject(depth + 1); // freevars
+                        ReadObject(depth + 1); // cellvars
                     }
                     else
                     {
-                        ReadObject(); // localsplusnames
-                        ReadObject(); // localspluskinds
+                        ReadObject(depth + 1); // localsplusnames
+                        ReadObject(depth + 1); // localspluskinds
                     }
-                    code.Filename = ReadObject() as string;
-                    ReadObject(); // name
-                    if (!_oldLayout)
+                    var filename = ReadObject(depth + 1);
+                    code.Filename = filename is byte[] path && _layout == Layout.Py2
+                        ? Encoding.UTF8.GetString(path)
+                        : filename as string;
+                    ReadObject(depth + 1); // name
+                    if (_layout == Layout.Py311)
                     {
-                        ReadObject(); // qualname
+                        ReadObject(depth + 1); // qualname
                     }
                     ReadInt32(); // firstlineno
-                    ReadObject(); // linetable / lnotab
-                    if (!_oldLayout)
+                    ReadObject(depth + 1); // linetable / lnotab
+                    if (_layout == Layout.Py311)
                     {
-                        ReadObject(); // exceptiontable
+                        ReadObject(depth + 1); // exceptiontable
                     }
                     return code;
+                }
+                case 'R' when _layout == Layout.Py2:
+                {
+                    var index = ReadUInt32();
+                    return index < _interned.Count ? _interned[(int)index]
+                        : throw new InvalidDataException("Invalid marshal string reference.");
                 }
                 case 'r':
                 {
@@ -272,6 +285,13 @@ public static class MarshalCodeReader
                 default:
                     throw new InvalidDataException($"Unsupported marshal type '{type}'");
             }
+        }
+
+        private int ReadCollectionCount()
+        {
+            var count = ReadInt32();
+            return count >= 0 && count <= _data.Length - _position ? count
+                : throw new InvalidDataException("Invalid marshal collection length.");
         }
 
         private object? Track(bool hasRef, object? value)
@@ -301,7 +321,7 @@ public static class MarshalCodeReader
 
         private byte[] ReadBytes(int count)
         {
-            if (count < 0 || _position + count > _data.Length)
+            if (count < 0 || count > _data.Length - _position)
             {
                 throw new EndOfStreamException("Truncated marshal data");
             }
