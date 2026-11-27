@@ -32,32 +32,84 @@ public abstract class FormatProcessor
 /// </summary>
 public static class FormatRegistry
 {
-    private static List<FormatProcessor>? _processors;
+    private static readonly Lock Gate = new();
+    private static readonly FormatProcessor BuiltIn = new NeoXBxmlProcessor();
+    private static FormatProcessor[] _registered = [];
+    private static IReadOnlyList<FormatProcessor>? _processors;
 
     public static IReadOnlyList<FormatProcessor> GetAllProcessors()
     {
-        if (_processors is null)
+        if (Volatile.Read(ref _processors) is { } snapshot)
         {
-            _processors = [new NeoXBxmlProcessor(), .. FormatPluginLoader.LoadExternalProcessors()];
-            _processors.Sort((a, b) => a.Priority.CompareTo(b.Priority));
+            return snapshot;
         }
-        return _processors;
+
+        FormatPluginLoader.LoadExternalProcessors();
+        return Volatile.Read(ref _processors) ?? PublishSnapshot();
     }
 
-    /// <summary>Re-scans plugin directories and rebuilds the processor list (force_reload).</summary>
+    /// <summary>Rescans available DLLs and publishes the current ordered processors.</summary>
     public static IReadOnlyList<FormatProcessor> ReloadProcessors()
     {
         FormatPluginLoader.LoadExternalProcessors(forceReload: true);
-        _processors = null;
-        return GetAllProcessors();
+        return PublishSnapshot();
     }
 
-    /// <summary>Registers an additional processor (used by hosts/plugins).</summary>
     public static void Register(FormatProcessor processor)
     {
-        _processors ??= [];
-        _processors.Add(processor);
-        _processors.Sort((a, b) => a.Priority.CompareTo(b.Priority));
+        ArgumentNullException.ThrowIfNull(processor);
+        lock (Gate)
+        {
+            _registered = [.. _registered, processor];
+            if (_processors is null)
+            {
+                return;
+            }
+        }
+        PublishSnapshot();
+    }
+
+    private static IReadOnlyList<FormatProcessor> PublishSnapshot()
+    {
+        while (true)
+        {
+            FormatProcessor[] registered;
+            lock (Gate)
+            {
+                registered = _registered;
+            }
+
+            var external = FormatPluginLoader.Snapshot;
+            // Evaluate plugin priorities outside the registry lock.
+            var snapshot = Array.AsReadOnly(OrderedByPriority([BuiltIn, .. external, .. registered]));
+            lock (Gate)
+            {
+                if (!ReferenceEquals(registered, _registered) || !ReferenceEquals(external, FormatPluginLoader.Snapshot))
+                {
+                    continue;
+                }
+
+                Volatile.Write(ref _processors, snapshot);
+                return snapshot;
+            }
+        }
+    }
+
+    internal static FormatProcessor[] OrderedByPriority(IEnumerable<FormatProcessor> processors)
+    {
+        var ranked = new List<(FormatProcessor Processor, int Priority)>();
+        foreach (var processor in processors)
+        {
+            try
+            {
+                ranked.Add((processor, processor.Priority));
+            }
+            catch (Exception exception)
+            {
+                Infrastructure.Log.Error($"Cannot rank format processor {processor.GetType().FullName}: {exception.Message}");
+            }
+        }
+        return ranked.OrderBy(item => item.Priority).Select(item => item.Processor).ToArray();
     }
 
     public static FormatDecodeResult? TryProcessData(byte[] data, Npk.NpkEntry? entry)
@@ -85,7 +137,7 @@ public static class FormatRegistry
             catch (Exception exc)
             {
                 Infrastructure.Log.Error(
-                    $"Format processor {processor.Name} failed on {entry?.Filename ?? "<unknown>"}: {exc.Message}");
+                    $"Format processor {processor.GetType().FullName} failed on {entry?.Filename ?? "<unknown>"}: {exc.Message}");
             }
         }
         return null;

@@ -62,16 +62,11 @@ public partial class App : Application
             typeof(Avalonia.Controls.Control),
         ];
 
-        var firstRun = !File.Exists(AppPaths.SettingsPath);
-        if (firstRun)
+        if (!File.Exists(SettingsManager.FilePath) && SettingsManager.Settings.Count == 0)
         {
             Log.Info("First run, setting up default settings.");
         }
-        else
-        {
-            ConfigManager.LoadFromSettings(SettingsManager);
-        }
-
+        ConfigManager.LoadFromSettings(SettingsManager);
         MergeGamePlugins();
 
         ThemeManager.SetTheme(SettingsManager.GetString("appearance.theme", "system"));

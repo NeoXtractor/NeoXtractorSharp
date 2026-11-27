@@ -519,16 +519,21 @@ public sealed class IdxWpkFile : IArchiveReader
             }
             var span = (int)Math.Max(payloadSize + hdrSize, WpkConstants.MinEmbeddedHeaderSize);
 
-            rawData = ReadAt(handle, (long)entry.FileOffset, span);
+            var entryOffset = (long)entry.FileOffset;
+            rawData = ReadAt(handle, entryOffset, span);
             if (rawData.Length == 0)
             {
                 throw new FileNotFoundException(
                     $"{entry.Filename}: resource is missing or located in a different resource pack");
             }
 
-            var window = WpkPayloadWindow.Resolve(
-                (absOff, length) => ReadAt(handle, absOff, length),
-                entry.FileOffset, payloadSize, hdrSize);
+            var window = WpkPayloadWindow.Resolve((absoluteOffset, length) =>
+            {
+                var relativeOffset = absoluteOffset - entryOffset;
+                return relativeOffset >= 0 && length >= 0 && length <= rawData.Length - relativeOffset
+                    ? rawData.AsSpan((int)relativeOffset, length).ToArray()
+                    : ReadAt(handle, absoluteOffset, length);
+            }, entryOffset, payloadSize, hdrSize);
             if (window.Payload.Length == 0)
             {
                 throw new EndOfStreamException(

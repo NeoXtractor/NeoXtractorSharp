@@ -192,7 +192,7 @@ public static class Wem
         }
         catch (Exception exc)
         {
-            throw new WemError(exc.Message);
+            throw new WemError(exc.Message, exc);
         }
 
         if (tag != 0xFFFF)
@@ -214,7 +214,7 @@ public static class Wem
         }
         catch (Exception exc)
         {
-            throw new WemError(exc.Message);
+            throw new WemError(exc.Message, exc);
         }
     }
 
@@ -235,7 +235,7 @@ public static class Wem
         }
         catch (Exception exc)
         {
-            throw new WemError(exc.Message);
+            throw new WemError(exc.Message, exc);
         }
     }
 
@@ -258,7 +258,7 @@ public static class Wem
         }
         catch (Exception exc)
         {
-            throw new WemError(exc.Message);
+            throw new WemError(exc.Message, exc);
         }
 
         if (tag == 0xFFFF)
@@ -280,7 +280,7 @@ public static class Wem
         }
         catch (Exception exc)
         {
-            throw new WemError(exc.Message);
+            throw new WemError(exc.Message, exc);
         }
     }
 

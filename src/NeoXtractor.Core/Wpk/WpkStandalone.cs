@@ -22,110 +22,141 @@ public static class WpkStandalone
         return size;
     }
 
+    private const int ScanBlockSize = 64 * 1024;
+
+    private readonly record struct EmbeddedHeader(ulong HashLow, ulong HashHigh, ushort Size, uint PayloadSize);
+
     public static List<NpkIndex> ScanIndices(Stream file)
     {
-        using var ms = new MemoryStream();
-        file.CopyTo(ms);
-        var data = ms.ToArray();
+        var indices = new List<NpkIndex>();
+        const int overlap = WpkConstants.MinEmbeddedHeaderSize - 1;
+        var buffer = new byte[ScanBlockSize + overlap];
+        var buffered = 0;
+        long bufferOffset = 0;
+        long previousOffset = -1;
+        EmbeddedHeader previousHeader = default;
 
-        var offsets = new List<int>();
-        var pos = 0;
-        while (pos < data.Length)
+        while (true)
         {
-            var found = data.AsSpan(pos).IndexOf(WpkConstants.EmbeddedMagic);
-            if (found < 0)
+            var count = file.ReadAtLeast(buffer.AsSpan(buffered, ScanBlockSize), ScanBlockSize, throwOnEndOfStream: false);
+            var data = buffer.AsSpan(0, buffered + count);
+            var endOfStream = count < ScanBlockSize;
+            // Keep a full candidate header available for every marker handled in this block.
+            var scanLength = endOfStream ? data.Length : data.Length - overlap;
+            var position = 0;
+
+            while (position < scanLength)
             {
+                var found = data[position..].IndexOf(WpkConstants.EmbeddedMagic);
+                if (found < 0 || position + found >= scanLength)
+                {
+                    break;
+                }
+
+                var localOffset = position + found;
+                var offset = bufferOffset + localOffset;
+                if (previousOffset >= 0)
+                {
+                    indices.Add(BuildIndex(previousHeader, previousOffset, offset, indices.Count));
+                }
+                previousOffset = offset;
+                previousHeader = ParseEmbeddedHeader(data[localOffset..]);
+                position = localOffset + 1;
+            }
+
+            if (endOfStream)
+            {
+                if (previousOffset >= 0)
+                {
+                    indices.Add(BuildIndex(previousHeader, previousOffset, bufferOffset + data.Length, indices.Count));
+                }
                 break;
             }
-            var absolute = pos + found;
-            offsets.Add(absolute);
-            pos = absolute + 1;
+
+            data[scanLength..].CopyTo(buffer);
+            buffered = overlap;
+            bufferOffset += scanLength;
         }
 
-        if (offsets.Count == 0)
+        if (indices.Count == 0)
         {
             Log.Warning("No embedded 1DPW entries found in WPK");
-            return [];
         }
-
-        var indices = new List<NpkIndex>(offsets.Count);
-        for (var i = 0; i < offsets.Count; i++)
+        else
         {
-            var off = offsets[i];
-            var nextOff = i + 1 < offsets.Count ? offsets[i + 1] : data.Length;
-            indices.Add(BuildIndexFromEmbeddedHeader(data, off, nextOff, i));
+            Log.Info($"Scanned {indices.Count} embedded entries from standalone WPK");
         }
-        Log.Info($"Scanned {indices.Count} embedded entries from standalone WPK");
         return indices;
     }
 
     public static NpkIndex BuildIndexFromEmbeddedHeader(byte[] data, int off, int nextOff, int ordinal)
     {
-        var index = new NpkIndex();
-        ushort hdrSize = 0;
-        uint payloadSize = 0;
-        byte[] rawHash = [];
+        var header = data.Length - off >= WpkConstants.MinEmbeddedHeaderSize
+            ? ParseEmbeddedHeader(data.AsSpan(off))
+            : default;
+        return BuildIndex(header, off, nextOff, ordinal);
+    }
 
-        var available = data.Length - off;
-        if (available >= WpkConstants.MinEmbeddedHeaderSize)
+    private static EmbeddedHeader ParseEmbeddedHeader(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < WpkConstants.MinEmbeddedHeaderSize)
         {
-            rawHash = data[(off + 0x08)..(off + 0x18)];
-            payloadSize = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(off + 0x20, 4));
-            hdrSize = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(off + 0x24, 2));
+            return default;
         }
 
+        return new EmbeddedHeader(
+            BinaryPrimitives.ReadUInt64LittleEndian(data[0x08..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(data[0x10..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(data[0x24..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(data[0x20..]));
+    }
+
+    private static NpkIndex BuildIndex(EmbeddedHeader header, long off, long nextOff, int ordinal)
+    {
+        if (off < 0 || off > uint.MaxValue)
+        {
+            throw new InvalidDataException($"Standalone WPK entry offset is outside the supported range: {off}");
+        }
+
+        var hdrSize = header.Size;
+        var payloadSize = header.PayloadSize;
         long guessedTotal = hdrSize > 0 ? (long)hdrSize + payloadSize : 0;
         var maxPossible = Math.Max(0, nextOff - off);
-
         if (hdrSize < WpkConstants.MinEmbeddedHeaderSize || hdrSize > maxPossible)
         {
-            hdrSize = (ushort)(maxPossible >= WpkConstants.MinEmbeddedHeaderSize
-                ? WpkConstants.MinEmbeddedHeaderSize
-                : maxPossible);
+            hdrSize = (ushort)Math.Min(WpkConstants.MinEmbeddedHeaderSize, maxPossible);
         }
 
-        long totalSize;
-        if (guessedTotal <= 0 || guessedTotal > maxPossible)
+        var useGuessedTotal = guessedTotal > 0 && guessedTotal <= maxPossible;
+        var totalSize = useGuessedTotal ? guessedTotal : maxPossible;
+        if (totalSize > uint.MaxValue)
         {
-            totalSize = maxPossible;
-            if (totalSize >= hdrSize)
-            {
-                payloadSize = (uint)(totalSize - hdrSize);
-            }
-            else
-            {
-                hdrSize = (ushort)totalSize;
-                payloadSize = 0;
-            }
+            throw new InvalidDataException($"Standalone WPK entry size is outside the supported range: {totalSize}");
         }
-        else
+        if (!useGuessedTotal)
         {
-            totalSize = guessedTotal;
+            payloadSize = (uint)(totalSize - hdrSize);
         }
 
-        if (rawHash.Length == 0 || rawHash.All(b => b == 0))
+        var hasHash = header.HashLow != 0 || header.HashHigh != 0;
+        var hashLow = hasHash ? header.HashLow : (ulong)off;
+        var hashHigh = hasHash ? header.HashHigh : (ulong)ordinal;
+        Span<byte> rawHash = stackalloc byte[16];
+        BinaryPrimitives.WriteUInt64LittleEndian(rawHash, hashLow);
+        BinaryPrimitives.WriteUInt64LittleEndian(rawHash[8..], hashHigh);
+        var hashHex = Convert.ToHexStringLower(rawHash);
+        Log.Debug($"WPK scan record {ordinal}: off=0x{off:X} hdr={hdrSize} payload={payloadSize} total={totalSize} name={hashHex}");
+
+        return new NpkIndex
         {
-            rawHash = new byte[16];
-            BinaryPrimitives.WriteUInt64LittleEndian(rawHash.AsSpan(0, 8), (ulong)off);
-            BinaryPrimitives.WriteUInt64LittleEndian(rawHash.AsSpan(8, 8), (ulong)ordinal);
-        }
-
-        var hashHex = Convert.ToHexString(rawHash).ToLowerInvariant();
-        index.FileSignature = BinaryPrimitives.ReadUInt64LittleEndian(rawHash);
-        index.FileOffset = (uint)off;
-        index.FileLength = (uint)totalSize;
-        index.FileOriginalLength = (uint)totalSize;
-        index.Zcrc = 0;
-        index.Crc = 0;
-        index.FileStructure = null;
-        index.Filename = hashHex;
-        index.PkgId = 0;
-        index.HdrSize = hdrSize;
-        index.PayloadSize = payloadSize;
-        index.RawHashHex = hashHex;
-
-        Log.Debug($"WPK scan record {ordinal}: off=0x{off:X} hdr={hdrSize} payload={payloadSize} " +
-                  $"total={totalSize} name={hashHex}");
-        return index;
+            FileSignature = hashLow,
+            FileOffset = (uint)off,
+            FileLength = (uint)totalSize,
+            FileOriginalLength = (uint)totalSize,
+            Filename = hashHex,
+            HdrSize = hdrSize,
+            PayloadSize = payloadSize,
+            RawHashHex = hashHex,
+        };
     }
 }

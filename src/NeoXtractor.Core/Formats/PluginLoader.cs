@@ -19,10 +19,15 @@ public static class FormatPluginLoader
     public const string PluginDirectoryName = "format_processors";
 
     private static readonly Lock Gate = new();
-    private static readonly HashSet<string> LoadedAssemblyPaths = new(StringComparer.OrdinalIgnoreCase);
-    private static List<FormatProcessor>? _externalProcessors;
+    private static readonly StringComparer PathComparer =
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static readonly Dictionary<string, IReadOnlyList<FormatProcessor>> LoadedProcessors = new(PathComparer);
+    private static IReadOnlyList<FormatProcessor>? _externalProcessors;
+
+    internal static IReadOnlyList<FormatProcessor> Snapshot => Volatile.Read(ref _externalProcessors) ?? [];
 
     /// <summary>Loads external processors once unless forceReload is set.</summary>
+    /// <remarks>Rescans add or remove paths. Assemblies already loaded remain in the process.</remarks>
     public static IReadOnlyList<FormatProcessor> LoadExternalProcessors(bool forceReload = false)
     {
         lock (Gate)
@@ -33,6 +38,7 @@ public static class FormatPluginLoader
             }
 
             var processors = new List<FormatProcessor>();
+            var seen = new HashSet<string>(PathComparer);
             foreach (var directory in CandidatePluginDirectories())
             {
                 if (!Directory.Exists(directory))
@@ -51,7 +57,7 @@ public static class FormatPluginLoader
                     continue;
                 }
 
-                foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                foreach (var path in files.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ThenBy(p => p, StringComparer.Ordinal))
                 {
                     if (Path.GetFileName(path).StartsWith('_'))
                     {
@@ -59,7 +65,11 @@ public static class FormatPluginLoader
                     }
                     try
                     {
-                        processors.AddRange(LoadProcessorsFromAssembly(path));
+                        var fullPath = Path.GetFullPath(path);
+                        if (seen.Add(fullPath))
+                        {
+                            processors.AddRange(LoadProcessorsFromAssembly(fullPath));
+                        }
                     }
                     catch (Exception exception)
                     {
@@ -68,9 +78,9 @@ public static class FormatPluginLoader
                 }
             }
 
-            processors.Sort((a, b) => a.Priority.CompareTo(b.Priority));
-            _externalProcessors = processors;
-            return _externalProcessors;
+            var snapshot = Array.AsReadOnly(FormatRegistry.OrderedByPriority(processors));
+            Volatile.Write(ref _externalProcessors, snapshot);
+            return snapshot;
         }
     }
 
@@ -95,7 +105,7 @@ public static class FormatPluginLoader
         }
 
         var unique = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(PathComparer);
         foreach (var directory in directories)
         {
             var full = Path.GetFullPath(directory);
@@ -107,40 +117,50 @@ public static class FormatPluginLoader
         return unique;
     }
 
-    private static IEnumerable<FormatProcessor> LoadProcessorsFromAssembly(string path)
+    private static IReadOnlyList<FormatProcessor> LoadProcessorsFromAssembly(string fullPath)
     {
-        var fullPath = Path.GetFullPath(path);
-        if (!LoadedAssemblyPaths.Add(fullPath))
+        if (LoadedProcessors.TryGetValue(fullPath, out var cached))
         {
-            return [];
+            return cached;
         }
 
         var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(fullPath);
         var processors = new List<FormatProcessor>();
-
-        foreach (var type in assembly.GetTypes())
+        foreach (var type in LoadableTypes(assembly).OrderBy(type => type.FullName, StringComparer.Ordinal))
         {
-            if (type.IsAbstract || !typeof(FormatProcessor).IsAssignableFrom(type))
+            if (type.IsAbstract || type.ContainsGenericParameters || !typeof(FormatProcessor).IsAssignableFrom(type))
             {
                 continue;
             }
 
-            var constructor = type.GetConstructor(Type.EmptyTypes);
-            if (constructor is null)
+            try
             {
-                continue;
+                if (type.GetConstructor(Type.EmptyTypes)?.Invoke(null) is FormatProcessor processor)
+                {
+                    Log.Info($"Loaded external format processor: {processor.Name} ({fullPath})");
+                    processors.Add(processor);
+                }
             }
-
-            var processor = (FormatProcessor)constructor.Invoke(null);
-            processors.Add(processor);
-            Log.Info($"Loaded external format processor: {processor.Name} ({fullPath})");
+            catch (Exception exception)
+            {
+                Log.Error($"Failed to create format processor {type.FullName}: {exception.GetBaseException().Message}");
+            }
         }
-
-        if (processors.Count == 0)
-        {
-            Log.Warning($"Skipping plugin without valid processor API: {fullPath}");
-        }
+        LoadedProcessors.Add(fullPath, processors);
         return processors;
+    }
+
+    private static IEnumerable<Type> LoadableTypes(Assembly assembly)
+    {
+        try
+        {
+            return assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            Log.Warning($"Some types in format processor assembly {assembly.GetName().Name} could not be loaded.");
+            return exception.Types.OfType<Type>();
+        }
     }
 
     private static string? FindRepositoryRoot()

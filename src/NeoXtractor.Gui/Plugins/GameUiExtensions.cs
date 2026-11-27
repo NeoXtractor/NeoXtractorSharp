@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.Loader;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Plugins;
 using NeoXtractor.Gui.Abstractions;
 
 namespace NeoXtractor.Gui.Plugins;
@@ -12,28 +13,15 @@ namespace NeoXtractor.Gui.Plugins;
 /// </summary>
 public static class GameUiExtensions
 {
-    private static readonly Dictionary<string, IGameUiExtension> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static bool _scanned;
+    private static readonly Lazy<IReadOnlyDictionary<string, IGameUiExtension>> Extensions = new(Discover);
 
-    public static IGameUiExtension? Find(string? gameId)
+    public static IGameUiExtension? Find(string? gameId) =>
+        string.IsNullOrEmpty(gameId) ? null : Extensions.Value.GetValueOrDefault(gameId);
+
+    private static IReadOnlyDictionary<string, IGameUiExtension> Discover()
     {
-        if (string.IsNullOrEmpty(gameId))
-        {
-            return null;
-        }
-        EnsureScanned();
-        return Cache.TryGetValue(gameId, out var extension) ? extension : null;
-    }
-
-    private static void EnsureScanned()
-    {
-        if (_scanned)
-        {
-            return;
-        }
-        _scanned = true;
-
-        foreach (var directory in new[] { AppContext.BaseDirectory, Path.Combine(AppContext.BaseDirectory, "plugins") })
+        var extensions = new Dictionary<string, IGameUiExtension>(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in new[] { AppContext.BaseDirectory, Path.Combine(AppContext.BaseDirectory, GamePlugins.PluginFolderName) })
         {
             if (!Directory.Exists(directory))
             {
@@ -43,20 +31,45 @@ public static class GameUiExtensions
             var search = directory == AppContext.BaseDirectory
                 ? SearchOption.TopDirectoryOnly
                 : SearchOption.AllDirectories;
-            foreach (var path in Directory.EnumerateFiles(directory, "NeoXtractor.Plugin.*.Ui.dll", search))
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(directory, $"{GamePlugins.AssemblyPrefix}*{GamePlugins.UiSuffix}.dll", search);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Log.Warning($"Failed to enumerate desktop extensions in {directory}: {exception.Message}");
+                continue;
+            }
+
+            foreach (var path in files.OrderBy(path => path, StringComparer.Ordinal))
             {
                 try
                 {
                     var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));
-                    foreach (var type in GetTypes(assembly))
+                    foreach (var type in GetTypes(assembly).OrderBy(type => type.FullName, StringComparer.Ordinal))
                     {
-                        if (type.IsAbstract || type.GetConstructor(Type.EmptyTypes) is null)
+                        if (type.IsAbstract || type.ContainsGenericParameters || !typeof(IGameUiExtension).IsAssignableFrom(type))
                         {
                             continue;
                         }
-                        if (Activator.CreateInstance(type) is IGameUiExtension extension)
+                        try
                         {
-                            Cache[extension.GameId] = extension;
+                            if (type.GetConstructor(Type.EmptyTypes)?.Invoke(null) is IGameUiExtension extension)
+                            {
+                                if (string.IsNullOrWhiteSpace(extension.GameId))
+                                {
+                                    Log.Warning($"Ignoring desktop extension {type.FullName} with a missing game id.");
+                                }
+                                else if (!extensions.TryAdd(extension.GameId, extension))
+                                {
+                                    Log.Warning($"Duplicate desktop extension for game {extension.GameId} ignored ({path}).");
+                                }
+                            }
+                        }
+                        catch (Exception exception)
+                        {
+                            Log.Error($"Failed to create desktop extension {type.FullName}: {exception.GetBaseException().Message}");
                         }
                     }
                 }
@@ -66,6 +79,7 @@ public static class GameUiExtensions
                 }
             }
         }
+        return extensions;
     }
 
     private static IEnumerable<Type> GetTypes(Assembly assembly)
@@ -76,7 +90,7 @@ public static class GameUiExtensions
         }
         catch (ReflectionTypeLoadException exception)
         {
-            return exception.Types.Where(type => type is not null)!;
+            return exception.Types.OfType<Type>();
         }
     }
 }

@@ -80,7 +80,7 @@ public sealed class WemCodebookLibrary
         }
         catch (IOException exc)
         {
-            throw new WemError($"Error opening {filename}: {exc.Message}");
+            throw new WemError($"Error opening {filename}: {exc.Message}", exc);
         }
 
         Load(data);

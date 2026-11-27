@@ -133,9 +133,8 @@ game-specific mapping through `Core/Mapping/` contracts.
 - [MainWindow.axaml.cs](src/NeoXtractor.Gui/MainWindow.axaml.cs) is the
   active desktop coordinator for archive operations, filters, export,
   selection, viewers, and progress. `App` constructs it at startup.
-  No startup or XAML binding to `MainWindowViewModel` was found.
-  Confirm its intended role and callers before modifying, merging, or
-  deleting it.
+  Desktop archive scanning, export, and archive ownership are coordinated
+  through `Gui/Archives/`. The collection uses `EntryRow`.
 - The CLI `selftest` is an existing reference-vector validation
   command. Preserve its behavior and use it with external vectors when
   available. The current tree has no committed standalone test project.
@@ -213,7 +212,9 @@ smallest useful extraction within the current solution.
   pipeline and keep format parsing in its owning domain. External
   processors are discovered separately, including
   `NEOXTRACTOR_PLUGIN_DIR` and `plugins/format_processors`.
-  Registration and processor selection must preserve compatibility.
+  Registration and rescans publish read-only snapshots. A rescan keeps
+  processors whose loaded paths still exist. Restart to replace an
+  already loaded DLL.
   Existing instances may be called by several archive workers. Use
   per-call state or explicitly synchronize mutable shared state.
 - For a game-specific GUI contribution, implement `IGameUiExtension`
@@ -352,9 +353,9 @@ following as important architectural constraints:
    and retries transient sharing or lock violations. Retain the handle
    that matches the offsets already indexed. Preserve the resolver's
    ability to retry an open on later rows after a transient failure.
-   Standalone WPK keeps the handle used to scan its offsets, and its
-   current scanner copies the input into memory. Treat that allocation
-   as a known cost when measuring or changing standalone WPK startup.
+   Standalone WPK keeps the handle used to scan its offsets. Its
+   scanner handles markers at block boundaries using a bounded buffer
+   with an embedded-header overlap.
 
 #### Desktop Scan, Preview, and Export
 
@@ -984,8 +985,8 @@ complete everything at once.
 ### P0: Establish Safety Boundaries
 
 - Preserve host-to-Core and plugin-to-contract dependencies.
-- Confirm the purpose of `MainWindowViewModel.cs` before migrating
-  code into it or changing its lifecycle.
+- Make the owner of the archive, viewers, and active operations
+  explicit when moving code out of `MainWindow`.
 - Review archive reader, stream, and cache ownership when editing the
   archive lifecycle. Extend the guide when an implementation change
   alters those contracts.

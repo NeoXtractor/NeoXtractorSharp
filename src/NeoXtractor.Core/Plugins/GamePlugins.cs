@@ -19,8 +19,10 @@ public static class GamePlugins
 
     public const string PluginFolderName = "plugins";
 
-    private static readonly Lazy<IReadOnlyList<GamePlugin>> Cached = new(Discover);
+    private static readonly Lazy<PluginCatalog> Cached = new(Discover);
     private static readonly List<PluginLoader> Loaders = [];
+
+    private sealed record PluginCatalog(IReadOnlyList<GamePlugin> Plugins, IReadOnlyDictionary<string, GamePlugin> ById);
 
     /// <summary>
     /// Types the host shares with plugins instead of loading a second copy.
@@ -30,7 +32,7 @@ public static class GamePlugins
     public static Type[] SharedTypes { get; set; } = [typeof(GamePlugin)];
 
     /// <summary>Every installed plugin, ordered by <see cref="GamePlugin.GameId"/>.</summary>
-    public static IReadOnlyList<GamePlugin> Installed => Cached.Value;
+    public static IReadOnlyList<GamePlugin> Installed => Cached.Value.Plugins;
 
     /// <summary>Creates one config per installed plugin.</summary>
     public static IReadOnlyList<GameConfig> CreateConfigs()
@@ -50,20 +52,22 @@ public static class GamePlugins
             }
             catch (Exception exception)
             {
-                Log.Error($"Failed to build config for game plugin {plugin.GameId}: {exception.Message}");
+                Log.Error($"Failed to build config for game plugin {plugin.GetType().FullName}: {exception.Message}");
             }
         }
         return configs;
     }
 
     public static GamePlugin? Get(string gameId) =>
-        Installed.FirstOrDefault(plugin =>
-            string.Equals(plugin.GameId, gameId, StringComparison.OrdinalIgnoreCase));
+        gameId is null ? null : Cached.Value.ById.GetValueOrDefault(gameId);
 
-    private static IReadOnlyList<GamePlugin> Discover()
+    private static PluginCatalog Discover()
     {
-        var assemblies = new HashSet<Assembly>(
-            AppDomain.CurrentDomain.GetAssemblies().Where(IsPluginAssembly));
+        var assemblies = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(IsPluginAssembly)
+            .OrderBy(assembly => assembly.FullName, StringComparer.Ordinal)
+            .ToList();
+        var sharedTypes = SharedTypes;
 
         foreach (var directory in new[] { AppContext.BaseDirectory, Path.Combine(AppContext.BaseDirectory, PluginFolderName) })
         {
@@ -75,9 +79,18 @@ public static class GamePlugins
             var search = directory == AppContext.BaseDirectory
                 ? SearchOption.TopDirectoryOnly
                 : SearchOption.AllDirectories;
-            foreach (var path in Directory
-                         .EnumerateFiles(directory, $"{AssemblyPrefix}*.dll", search)
-                         .OrderBy(value => value, StringComparer.Ordinal))
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(directory, $"{AssemblyPrefix}*.dll", search);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Log.Warning($"Failed to enumerate game plugins in {directory}: {exception.Message}");
+                continue;
+            }
+
+            foreach (var path in files.OrderBy(path => path, StringComparer.Ordinal))
             {
                 if (Path.GetFileNameWithoutExtension(path)
                     .EndsWith(UiSuffix, StringComparison.Ordinal))
@@ -97,7 +110,7 @@ public static class GamePlugins
                     // while sharing the host's Core types.
                     var loader = PluginLoader.CreateFromAssemblyFile(
                         Path.GetFullPath(path),
-                        sharedTypes: SharedTypes,
+                        sharedTypes: sharedTypes,
                         configure: config => config.PreferSharedTypes = true);
                     Loaders.Add(loader);
                     assemblies.Add(loader.LoadDefaultAssembly());
@@ -109,12 +122,12 @@ public static class GamePlugins
             }
         }
 
-        var plugins = new List<GamePlugin>();
+        var plugins = new Dictionary<string, GamePlugin>(StringComparer.OrdinalIgnoreCase);
         foreach (var assembly in assemblies)
         {
-            foreach (var type in GetTypes(assembly))
+            foreach (var type in GetTypes(assembly).OrderBy(type => type.FullName, StringComparer.Ordinal))
             {
-                if (type.IsAbstract || !typeof(GamePlugin).IsAssignableFrom(type))
+                if (type.IsAbstract || type.ContainsGenericParameters || !typeof(GamePlugin).IsAssignableFrom(type))
                 {
                     continue;
                 }
@@ -127,7 +140,15 @@ public static class GamePlugins
                 {
                     if (Activator.CreateInstance(type) is GamePlugin plugin)
                     {
-                        plugins.Add(plugin);
+                        var gameId = plugin.GameId;
+                        if (string.IsNullOrWhiteSpace(gameId))
+                        {
+                            Log.Warning($"Ignoring game plugin {type.FullName} with a missing game id.");
+                        }
+                        else if (!plugins.TryAdd(gameId, plugin))
+                        {
+                            Log.Warning($"Duplicate game plugin {gameId} ignored ({type.FullName}).");
+                        }
                     }
                 }
                 catch (Exception exception)
@@ -137,20 +158,10 @@ public static class GamePlugins
             }
         }
 
-        var unique = new List<GamePlugin>();
-        foreach (var plugin in plugins.OrderBy(value => value.GameId, StringComparer.Ordinal))
-        {
-            if (unique.Any(existing => string.Equals(existing.GameId, plugin.GameId, StringComparison.OrdinalIgnoreCase)))
-            {
-                Log.Warning($"Duplicate game plugin id '{plugin.GameId}' ignored.");
-                continue;
-            }
-            unique.Add(plugin);
-        }
-
+        var ordered = plugins.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
         // Initialize only the surviving plugins: an ignored duplicate must not
         // get a chance to overwrite the global mapping registry.
-        foreach (var plugin in unique)
+        foreach (var (gameId, plugin) in ordered)
         {
             try
             {
@@ -158,12 +169,12 @@ public static class GamePlugins
             }
             catch (Exception exception)
             {
-                Log.Error($"Failed to initialize game plugin {plugin.GameId}: {exception.Message}");
+                Log.Error($"Failed to initialize game plugin {gameId}: {exception.Message}");
             }
         }
 
-        Log.Info($"Game plugins: {string.Join(", ", unique.Select(plugin => plugin.GameId))}");
-        return unique;
+        Log.Info($"Game plugins: {string.Join(", ", ordered.Select(pair => pair.Key))}");
+        return new PluginCatalog(Array.AsReadOnly(ordered.Select(pair => pair.Value).ToArray()), plugins);
     }
 
     /// <summary>
@@ -186,7 +197,7 @@ public static class GamePlugins
         }
         catch (ReflectionTypeLoadException exception)
         {
-            return exception.Types.Where(type => type is not null)!;
+            return exception.Types.OfType<Type>();
         }
     }
 }

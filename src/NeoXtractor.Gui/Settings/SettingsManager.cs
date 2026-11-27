@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NeoXtractor.Core.Infrastructure;
@@ -11,7 +12,9 @@ public sealed class SettingsManager
 {
     public const int CurrentSchemaVersion = 2;
 
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private readonly string _path;
+    private bool _preserveBackup;
 
     public JsonObject Settings { get; private set; } = [];
 
@@ -25,16 +28,13 @@ public sealed class SettingsManager
 
     public bool LoadConfig()
     {
-        try
+        var backup = _path + ".bak";
+        var hasPrimary = File.Exists(_path);
+        var hasBackup = File.Exists(backup);
+        if (hasPrimary && TryReadSettings(_path, out var primary))
         {
-            if (!File.Exists(_path))
-            {
-                Settings = [];
-                return true;
-            }
-
-            var text = File.ReadAllText(_path);
-            Settings = JsonNode.Parse(text) as JsonObject ?? [];
+            _preserveBackup = false;
+            Settings = primary;
             if (SettingsMigration.Run(Settings))
             {
                 Log.Info("Settings migrated to the latest schema version.");
@@ -42,29 +42,85 @@ public sealed class SettingsManager
             }
             return true;
         }
-        catch (Exception exception) when (
-            exception is JsonException or IOException or UnauthorizedAccessException)
+
+        _preserveBackup = hasPrimary || hasBackup;
+        if (hasBackup && TryReadSettings(backup, out var recovered))
         {
-            Log.Error($"Error loading config: {exception.Message}");
-            Settings = [];
-            return false;
+            Settings = recovered;
+            SettingsMigration.Run(Settings);
+            Log.Warning($"Recovered settings from '{backup}'.");
+            SaveConfig();
+            return true;
         }
+
+        Settings = [];
+        return !_preserveBackup;
     }
 
     public bool SaveConfig()
     {
+        string? temporaryPath = null;
         try
         {
-            var copy = JsonNode.Parse(Settings.ToJsonString()) as JsonObject ?? [];
+            var copy = (JsonObject)Settings.DeepClone();
             copy["schema_version"] = CurrentSchemaVersion;
-            File.WriteAllText(_path,
-                copy.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            var fullPath = Path.GetFullPath(_path);
+            var directory = Path.GetDirectoryName(fullPath)!;
+            temporaryPath = Path.Combine(directory, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+            using (var file = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, copy, JsonOptions);
+                file.Flush(flushToDisk: true);
+            }
+
+            if (File.Exists(fullPath) && !_preserveBackup)
+            {
+                File.Replace(temporaryPath, fullPath, fullPath + ".bak");
+            }
+            else
+            {
+                // Do not replace a valid backup with the corrupt primary during recovery.
+                File.Move(temporaryPath, fullPath, overwrite: true);
+            }
+
+            temporaryPath = null;
+            _preserveBackup = false;
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"Error saving config: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            if (temporaryPath is not null)
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warning($"Could not remove temporary config '{temporaryPath}': {exception.Message}");
+                }
+            }
+        }
+    }
+
+    private static bool TryReadSettings(string path, [NotNullWhen(true)] out JsonObject? settings)
+    {
+        try
+        {
+            settings = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
+                ?? throw new JsonException("Expected a JSON object.");
             return true;
         }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException)
+            exception is JsonException or IOException or UnauthorizedAccessException)
         {
-            Log.Error($"Error saving config: {exception.Message}");
+            Log.Warning($"Error loading config '{path}': {exception.Message}");
+            settings = null;
             return false;
         }
     }

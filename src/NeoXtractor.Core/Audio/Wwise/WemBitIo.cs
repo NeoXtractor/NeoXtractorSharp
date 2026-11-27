@@ -6,6 +6,10 @@ public class WemError : Exception
     public WemError(string message) : base(message)
     {
     }
+
+    public WemError(string message, Exception innerException) : base(message, innerException)
+    {
+    }
 }
 
 /// <summary>Port of Errors.cs ParseErrorStr.</summary>
