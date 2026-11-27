@@ -14,6 +14,7 @@ using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Wpk;
 using NeoXtractor.Gui.Abstractions;
+using NeoXtractor.Gui.Archives;
 using NeoXtractor.Gui.Plugins;
 using NeoXtractor.Gui.Filter;
 using NeoXtractor.Gui.Models;
@@ -315,58 +316,18 @@ public partial class MainWindow : Window
             LoadingProgressBar.IsIndeterminate = false;
             LoadingProgressBar.Maximum = Math.Max(1, reader.FileCount);
             var total = reader.FileCount;
-            var indices = new int[total];
-            for (var i = 0; i < total; i++)
-            {
-                indices[i] = i;
-            }
-
-            var published = 0;
-            long releasedSinceGc = 0;
-            // Decoding is decompression- and detection-heavy, so it scales with
-            // cores; the upper bound keeps decoded payloads in flight (and
-            // therefore the working set) from growing with the core count.
-            var degree = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
             await Task.Run(
-                () => ParallelEntryLoader.Load(
-                    reader,
-                    indices,
-                    degree,
-                    cancellation.Token,
-                    retainData: false,
-                    index =>
+                () => ArchiveScan.LoadEntries(reader, cancellation.Token, done =>
+                {
+                    Dispatcher.UIThread.Post(() =>
                     {
-                        // The loader releases each payload right after this
-                        // callback, so entries other than the Wwise banks are
-                        // reloaded on demand instead of staying in memory.
-                        var released = reader.FindEntryById(index)?.FileOriginalLength ?? 0;
-                        if (released > 0)
+                        if (ReferenceEquals(_loadCancellation, cancellation) &&
+                            !cancellation.IsCancellationRequested)
                         {
-                            releasedSinceGc += released;
-                            // Large arrays live on the LOH, which is only
-                            // reclaimed by a gen2 collection; without this a
-                            // multi-gigabyte package keeps its working set even
-                            // though nothing references the payloads.
-                            if (releasedSinceGc > 256L * 1024 * 1024)
-                            {
-                                releasedSinceGc = 0;
-                                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-                            }
+                            LoadingProgressBar.Value = done;
                         }
-
-                        var done = ++published;
-                        if ((done & 127) == 0)
-                        {
-                            Dispatcher.UIThread.Post(() =>
-                            {
-                                if (ReferenceEquals(_loadCancellation, cancellation) &&
-                                    !cancellation.IsCancellationRequested)
-                                {
-                                    LoadingProgressBar.Value = done;
-                                }
-                            });
-                        }
-                    }),
+                    });
+                }),
                 cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
 
@@ -383,21 +344,9 @@ public partial class MainWindow : Window
             if (wwise && IsWwiseArchive(path) && reader is IdxWpkFile idxFile)
             {
                 var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
-                var mapping = PathMapping.Resolve(idxFile.GameId);
-                _wwiseIndex = await Task.Run(() =>
-                {
-                    var index = mapping?.CreateWwiseMapping();
-                    if (index is null)
-                    {
-                        return null;
-                    }
-                    index.LoadBundledIndex();
-                    index.AutodetectThy(path);
-                    index.MountArchiveBanks(idxFile);
-                    index.ExpandBanks(idxFile, dedupeMedia);
-                    index.ApplyBankLabels(idxFile);
-                    return index;
-                }, cancellation.Token);
+                _wwiseIndex = await Task.Run(
+                    () => ArchiveScan.LoadWwiseMapping(idxFile, path, dedupeMedia, cancellation.Token),
+                    cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
                 RebuildRows();
 
@@ -447,12 +396,12 @@ public partial class MainWindow : Window
 
     private void UpdateRowAfterLoad(int index)
     {
-        if (index < 0 || index >= _allRows.Count)
+        if (index < 0 || index >= _allRows.Count || _file is not { } reader)
         {
             return;
         }
         var row = _allRows[index];
-        var entry = _file?.FindEntryById(index);
+        var entry = reader.FindEntryById(index);
         if (entry is null)
         {
             return;
@@ -462,10 +411,10 @@ public partial class MainWindow : Window
         row.State = entry.State;
         row.IsError = entry.DataFlags.HasFlag(NpkEntryDataFlags.Error);
         row.IsEncrypted = entry.DataFlags.HasFlag(NpkEntryDataFlags.Encrypted);
-        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, index, _file!, true, entry);
-        if (_wwiseIndex is not null && index < _file!.Indices.Count)
+        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, index, reader, true, entry);
+        if (_wwiseIndex is not null && index < reader.FileCount)
         {
-            var label = _wwiseIndex.LabelForMd5(_file.Indices[index].RawHashHex);
+            var label = _wwiseIndex.LabelForMd5(reader.GetEntryInfo(index).IndexHash);
             if (!string.IsNullOrEmpty(label))
             {
                 row.DisplayName = label;
@@ -1106,11 +1055,6 @@ public partial class MainWindow : Window
         }
         SetListLocked(false);
         _loading = false;
-
-        // Decoded payloads sit on the large object heap, which only a gen2
-        // collection reclaims; without this the working set stays high until
-        // the next natural collection.
-        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)

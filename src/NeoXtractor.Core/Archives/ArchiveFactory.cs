@@ -6,8 +6,7 @@ namespace NeoXtractor.Core.Archives;
 
 /// <summary>
 /// Uniform archive interface implemented by both NPK/EXPK and IDX/WPK readers.
-/// This is the boundary the GUI and CLI depend on: no format knowledge leaks
-/// into the presentation layer.
+/// Use the archive metadata view for host operations that only need index information.
 /// </summary>
 public interface IArchiveReader : IDisposable
 {
@@ -15,6 +14,19 @@ public interface IArchiveReader : IDisposable
     string ArchiveType { get; }
     int FileCount { get; }
     IReadOnlyList<NpkIndex> Indices { get; }
+
+    /// <summary>Returns a snapshot of the indexed metadata without reading the payload.</summary>
+    /// <param name="index">Zero-based position in the archive index.</param>
+    /// <returns>The current index metadata, including any restored index name.</returns>
+    ArchiveEntryInfo GetEntryInfo(int index)
+    {
+        var entry = Indices[index];
+        return new ArchiveEntryInfo(
+            entry.Filename, entry.FileSignature, entry.FileOffset, entry.FileLength,
+            entry.FileOriginalLength, entry.ZipFlag.ToString(), entry.EncryptFlag.ToString(),
+            entry.RawHashHex);
+    }
+
     bool IsEntryLoaded(int index);
     bool HasEntryData(int index);
     void ReleaseEntryData(int index);

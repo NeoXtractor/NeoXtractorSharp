@@ -14,7 +14,7 @@ namespace NeoXtractor.Core.Archives;
 /// <c>onEntryPublished</c> callback, and payload release all happen on the calling
 /// thread, so the entry cache is only written by one thread. Readers that report
 /// <see cref="IArchiveReader.CanDecodeConcurrently"/> as <c>false</c> are decoded
-/// in index order on the calling thread instead.
+/// in the supplied order on the calling thread instead.
 /// </remarks>
 public static class ParallelEntryLoader
 {
@@ -22,7 +22,10 @@ public static class ParallelEntryLoader
     /// Decodes the requested entries and publishes the ones that decoded successfully.
     /// </summary>
     /// <param name="reader">Archive whose entries are decoded.</param>
-    /// <param name="indices">Entry indices to decode; already loaded indices are skipped.</param>
+    /// <param name="indices">
+    /// Entry indices to decode. Already loaded indices are skipped. Supply them in archive order
+    /// when the reader uses a stateful decoder.
+    /// </param>
     /// <param name="maxDegreeOfParallelism">
     /// Upper bound of concurrent decodes. Values below 1 are clamped to 1.
     /// </param>
@@ -30,7 +33,7 @@ public static class ParallelEntryLoader
     /// <param name="retainData">
     /// Keep decoded payloads in the cache. When <c>false</c>, each entry's payload is
     /// released right after <paramref name="onEntryPublished"/> returns, so only the
-    /// entries currently being decoded stay in memory.
+    /// active workers and the bounded result queue retain scan payloads.
     /// </param>
     /// <param name="onEntryPublished">
     /// Called on the calling thread after an entry was published and before its
@@ -79,6 +82,8 @@ public static class ParallelEntryLoader
         // plugin scan from racing with itself when the first workers start.
         FormatRegistry.GetAllProcessors();
 
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var workerToken = stop.Token;
         using var results = new BlockingCollection<(int Index, NpkEntry? Entry)>(degree * 2);
 
         var producer = Task.Run(() =>
@@ -90,11 +95,11 @@ public static class ParallelEntryLoader
                     new ParallelOptions
                     {
                         MaxDegreeOfParallelism = degree,
-                        CancellationToken = cancellationToken,
+                        CancellationToken = workerToken,
                     },
-                    index => results.Add((index, TryDecode(reader, index)), cancellationToken));
+                    index => results.Add((index, TryDecode(reader, index)), workerToken));
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (workerToken.IsCancellationRequested)
             {
             }
             finally
@@ -110,23 +115,24 @@ public static class ParallelEntryLoader
                 Publish(reader, index, entry, retainData, onEntryPublished);
             }
         }
-        catch (OperationCanceledException)
+        catch
         {
-            // The workers stop on the same token, so waiting here keeps them from
-            // touching the queue after it is disposed.
+            // Publication may fail while workers are blocked on a full queue.
+            stop.Cancel();
             try
             {
                 producer.GetAwaiter().GetResult();
             }
-            catch (OperationCanceledException)
+            catch (Exception exception)
             {
+                Log.Error($"Archive decoders also failed while stopping: {exception.Message}");
             }
 
             throw;
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
         producer.GetAwaiter().GetResult();
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static NpkEntry? TryDecode(IArchiveReader reader, int index)

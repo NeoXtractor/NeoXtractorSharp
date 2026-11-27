@@ -109,8 +109,10 @@ game-specific mapping through `Core/Mapping/` contracts.
   [ArchiveFactory.cs](src/NeoXtractor.Core/Archives/ArchiveFactory.cs).
   The factory probes container magic and opens `NpkFile` for NXPK
   and EXPK or `IdxWpkFile` for SKPW IDX and standalone FKPW WPK.
-  Prefer the common interface in host code. Keep format checks local to
-  features that require properties specific to one reader.
+  Use `GetEntryInfo` and the read-only `ArchiveEntryInfo`
+  snapshot for host code that needs only metadata. Existing readers and
+  plugins can keep using the `Indices` and `NpkEntry` APIs. Keep format
+  checks local to features that require properties specific to one reader.
 - [GamePlugins](src/NeoXtractor.Core/Plugins/GamePlugins.cs) discovers
   `GamePlugin` implementations and initializes the selected plugins.
   The game contract covers configuration, initialization, optional
@@ -356,10 +358,10 @@ following as important architectural constraints:
 
 #### Desktop Scan, Preview, and Export
 
-- The desktop runs open and decode scans on background tasks. Its scan
-  requests `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)` and
-  the loader further limits effective concurrency to the pending work and
-  reader capability. The scan stores metadata and releases the entry
+- The desktop runs open and decode scans on background tasks. `ArchiveScan`
+  coordinates the entry scan and initial Wwise mapping. It requests
+  `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)` workers. The loader
+  limits effective concurrency to the pending work and reader capability. The scan stores metadata and releases the entry
   payloads. Preview and export can reload the bytes on demand.
 - Preserve the active load identity when posting progress and applying
   an asynchronous reload. Handle cancellation at phase boundaries,
@@ -370,8 +372,10 @@ following as important architectural constraints:
   after the scan. Rebuild the row model when that step adds synthetic
   entries. Keep viewer and export naming consistent with restored paths.
 - GUI batch export and CLI `extract` currently iterate entries
-  serially. CLI `list` reads index metadata. A scan speed change
-  requires separate measurements from export or metadata listing.
+  serially. CLI `extract` decodes without publishing temporary
+  payloads to the archive cache. CLI `list` reads index metadata.
+  A scan speed change requires separate measurements from export or
+  metadata listing.
 - Keep `GetExportData` and `GetExportFilename` paired with
   the same decoded flag. For a processed entry such as BXML, raw export
   selects the source bytes before the format processor when available.

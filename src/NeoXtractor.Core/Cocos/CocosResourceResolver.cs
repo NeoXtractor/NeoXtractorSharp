@@ -103,13 +103,12 @@ public sealed partial class CocosResourceResolver
         }
 
         int index = ResolveIndex(relativePath);
-        if (index < 0 || index >= _archive.Indices.Count)
+        if (index < 0 || index >= _archive.FileCount)
         {
             return null;
         }
 
-        NpkIndex info = _archive.Indices[index];
-        ulong signature = info.FileSignature;
+        ulong signature = _archive.GetEntryInfo(index).Signature;
         if (_imageCache.TryGetValue(signature, out ImageData? cached))
         {
             return cached is null ? null : new CocosTexture($"entry:{signature:x}", cached);
@@ -145,12 +144,12 @@ public sealed partial class CocosResourceResolver
         }
 
         int index = ResolveIndex(plistRelativePath);
-        if (index < 0 || index >= _archive.Indices.Count)
+        if (index < 0 || index >= _archive.FileCount)
         {
             return null;
         }
 
-        ulong signature = _archive.Indices[index].FileSignature;
+        ulong signature = _archive.GetEntryInfo(index).Signature;
         var cacheKey = (signature, spriteName);
         if (_spriteCache.TryGetValue(cacheKey, out ImageData? cached))
         {
@@ -257,7 +256,7 @@ public sealed partial class CocosResourceResolver
             return null;
         }
 
-        ulong signature = _archive.Indices[index].FileSignature;
+        ulong signature = _archive.GetEntryInfo(index).Signature;
         if (_plistCache.TryGetValue(signature, out Dictionary<string, object?>? cached))
         {
             return cached;
@@ -338,9 +337,9 @@ public sealed partial class CocosResourceResolver
         int exact = -1;
         int suffix = -1;
         int contains = -1;
-        for (int index = 0; index < _archive.Indices.Count; index++)
+        for (int index = 0; index < _archive.FileCount; index++)
         {
-            string filename = _archive.Indices[index].Filename.Replace('\\', '/');
+            string filename = _archive.GetEntryInfo(index).Filename.Replace('\\', '/');
             string filenameWithoutExtension = StripExtension(filename);
             if (string.Equals(filename, normalized, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(filenameWithoutExtension, withoutExtension, StringComparison.OrdinalIgnoreCase))

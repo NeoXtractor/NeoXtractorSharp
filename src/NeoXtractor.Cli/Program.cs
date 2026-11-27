@@ -267,9 +267,9 @@ internal static class Program
             }
             else
             {
-                for (var i = 0; i < archive.Indices.Count; i++)
+                for (var i = 0; i < archive.FileCount; i++)
                 {
-                    if (!archive.Indices[i].Filename.Contains(entrySpec, StringComparison.OrdinalIgnoreCase))
+                    if (!archive.GetEntryInfo(i).Filename.Contains(entrySpec, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -417,15 +417,16 @@ internal static class Program
         using var npk = Open(options);
         var filter = options.GetValueOrDefault("filter");
         Console.WriteLine($"{"ID",-8}{"Name",-56}{"Offset",-14}{"Length",-12}{"OrigLen",-12}{"Compression",-12}Encryption");
-        foreach (var (index, i) in npk.Indices.Select((index, i) => (index, i)))
+        for (var i = 0; i < npk.FileCount; i++)
         {
+            var index = npk.GetEntryInfo(i);
             if (!Matches(index.Filename, filter))
             {
                 continue;
             }
             Console.WriteLine(
-                $"{i,-8}{Trim(index.Filename, 54),-56}{"0x" + index.FileOffset.ToString("X8"),-14}" +
-                $"{index.FileLength,-12}{index.FileOriginalLength,-12}{index.ZipFlag,-12}{index.EncryptFlag}");
+                $"{i,-8}{Trim(index.Filename, 54),-56}{"0x" + index.Offset.ToString("X8"),-14}" +
+                $"{index.StoredLength,-12}{index.OriginalLength,-12}{index.Compression,-12}{index.Encryption}");
         }
         return 0;
     }
@@ -453,9 +454,9 @@ internal static class Program
         var exported = 0;
         var failed = 0;
 
-        for (var i = 0; i < npk.Indices.Count; i++)
+        for (var i = 0; i < npk.FileCount; i++)
         {
-            var index = npk.Indices[i];
+            var index = npk.GetEntryInfo(i);
             if (!Matches(index.Filename, filter))
             {
                 continue;
@@ -463,7 +464,8 @@ internal static class Program
 
             try
             {
-                var entry = npk.LoadEntry(i);
+                // A one-pass export has no consumers of the decoded-entry cache.
+                var entry = npk.DecodeEntry(i);
 
                 var name = SanitizeRelativePath(entry.GetExportFilename(decoded));
                 var target = Path.Combine(outputDir, name);

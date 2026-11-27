@@ -35,13 +35,13 @@ public static class NpkUtil
         bool isLoaded,
         NpkEntry? entry)
     {
-        if (index < 0 || index >= file.Indices.Count)
+        if (index < 0 || index >= file.FileCount)
         {
             return string.Empty;
         }
 
-        var entryIndex = file.Indices[index];
-        var signatureKey = $"0x{entryIndex.FileSignature:x}";
+        var entryIndex = file.GetEntryInfo(index);
+        var signatureKey = $"0x{entryIndex.Signature:x}";
         if (config is not null &&
             config.EntrySignatureNameMap.TryGetValue(signatureKey, out var baseName))
         {
