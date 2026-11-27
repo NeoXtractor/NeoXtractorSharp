@@ -76,7 +76,7 @@ internal static class XnScript
             }
             return zlib.ReadByte() == -1 ? output.ToArray() : null;
         }
-        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
         {
             return null;
         }

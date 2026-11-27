@@ -41,10 +41,17 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
             {
                 continue;
             }
-            var stem = XnScript.GetScriptStem(path);
-            if (XnScript.TryDecode(data, compressedSize, decodedSize, stem) is { } decoded)
+            var stem = XnScript.GetScriptStem(path).Replace('\\', '/');
+            var decoded = XnScript.TryDecode(data, compressedSize, decodedSize, stem);
+            // The Windows importer may look up a platform-prefixed path and pass the unprefixed module to XN.
+            if (decoded is null &&
+                (stem.StartsWith("clients/", StringComparison.Ordinal) || stem.StartsWith("editor/", StringComparison.Ordinal)))
             {
-                return new NpkPayloadLayer("XN", decoded, stem.Replace('\\', '/') + ".pyc");
+                decoded = XnScript.TryDecode(data, compressedSize, decodedSize, stem[(stem.IndexOf('/') + 1)..]);
+            }
+            if (decoded is not null)
+            {
+                return new NpkPayloadLayer("XN", decoded, stem + ".pyc");
             }
         }
 
