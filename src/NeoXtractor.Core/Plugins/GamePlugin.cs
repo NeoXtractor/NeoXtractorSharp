@@ -1,3 +1,4 @@
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Npk;
 
@@ -23,6 +24,8 @@ public abstract class GamePlugin
     public virtual void Initialize()
     {
     }
+
+    public virtual IArchiveProvider? ArchiveProvider => null;
 
     public virtual INpkExtension? NpkExtension => null;
 

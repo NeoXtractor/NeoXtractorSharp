@@ -199,6 +199,14 @@ smallest useful extraction within the current solution.
 - `Mesh/` parsers produce the shared mesh data model. Game-specific mesh parsers
   use `IMeshParser`. Use `INpkExtension` for game-specific NPK indexes, path
   lookup, and wrappers. Core owns bounds checks and the shared wrapper loop.
+- Game-specific archive formats implement `IArchiveProvider` in their plugin.
+  `ArchiveFactory` and the desktop file picker discover providers. The
+  EggyParty plugin opens NXPP manifests with adjacent shard files and replays
+  NXFN WPPK indexes with their matching `.wppki` journals. Preserve the
+  distinction between a missing shard and an invalid index. For regression
+  checks, compare the output of `info`, `list`, and `extract` against both
+  PC and mobile samples. Include a missing shard, an empty manifest, and a
+  journal that replaces or deletes a base entry.
 - `Images/`, `Audio/`, and `Video/` own their respective media
   processing and must not depend on viewers.
 - For new cross-module interactions, prefer explicit interfaces and data

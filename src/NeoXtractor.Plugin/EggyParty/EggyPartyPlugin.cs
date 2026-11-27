@@ -1,9 +1,11 @@
 using NeoXtractor.Core;
+using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
 using NeoXtractor.Plugin.EggyParty.Mesh;
 using NeoXtractor.Plugin.EggyParty.Npk;
+using NeoXtractor.Plugin.EggyParty.Patch;
 
 namespace NeoXtractor.Plugin.EggyParty;
 
@@ -13,6 +15,8 @@ public sealed class EggyPartyPlugin : GamePlugin
     public override string DisplayName => "EggyParty (蛋仔派对)";
 
     public override GameConfig CreateConfig() => new() { GameId = GameId, Name = DisplayName };
+
+    public override IArchiveProvider ArchiveProvider { get; } = new PatchArchiveProvider();
 
     public override INpkExtension NpkExtension { get; } = new EggyPartyNpkExtension();
     public override IMeshParser MeshParser { get; } = new EggyPartyMeshParser();

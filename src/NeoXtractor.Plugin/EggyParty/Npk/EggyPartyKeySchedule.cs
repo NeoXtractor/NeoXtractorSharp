@@ -8,10 +8,15 @@ internal static partial class EggyPartyCipher
     private static readonly uint[] ForwardSbox = InvertSbox();
 
     // XN uses the mode-3 cipher tables and word transform, with a 32-byte key.
-    internal static void ExpandScriptDecryptionKey(ReadOnlySpan<byte> key, Span<uint> schedule)
+    internal static void ExpandDecryptionKey(ReadOnlySpan<byte> key, Span<uint> schedule)
     {
-        const int wordsPerKey = 8;
-        const int rounds = 14;
+        var wordsPerKey = key.Length switch
+        {
+            16 => 4,
+            32 => 8,
+            _ => throw new ArgumentException("Expected a 16- or 32-byte key.", nameof(key)),
+        };
+        var rounds = wordsPerKey + 6;
         Span<uint> words = stackalloc uint[(rounds + 1) * 4];
         for (var i = 0; i < wordsPerKey; i++)
         {
@@ -25,9 +30,9 @@ internal static partial class EggyPartyCipher
             if (i % wordsPerKey == 0)
             {
                 previous = Substitute(BitOperations.RotateLeft(previous, 8)) ^ (roundConstant << 24);
-                roundConstant <<= 1;
+                roundConstant = (roundConstant << 1) ^ ((roundConstant & 0x80) == 0 ? 0U : 0x11BU);
             }
-            else if (i % wordsPerKey == 4)
+            else if (wordsPerKey == 8 && i % wordsPerKey == 4)
             {
                 previous = Substitute(previous);
             }
@@ -46,7 +51,7 @@ internal static partial class EggyPartyCipher
                 ^ EggyPartyTables.AesDecT3[ForwardSbox[(word >> 8) & 255]]
                 ^ EggyPartyTables.AesDecT0[ForwardSbox[word & 255]];
         }
-        schedule[60] = rounds;
+        schedule[60] = (uint)rounds;
     }
 
     private static uint Substitute(uint value) =>

@@ -1,5 +1,6 @@
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Plugins;
 using NeoXtractor.Core.Wpk;
 
 namespace NeoXtractor.Core.Archives;
@@ -17,13 +18,19 @@ public sealed record WpkOpenOptions
 /// <summary>Detects the container magic and opens the matching reader.</summary>
 public static class ArchiveFactory
 {
+    private static readonly Lazy<IArchiveProvider[]> Providers = new(() =>
+        GamePlugins.Installed.Select(plugin => plugin.ArchiveProvider).OfType<IArchiveProvider>().ToArray());
+
+    public static IEnumerable<string> PluginFileExtensions =>
+        Providers.Value.SelectMany(provider => provider.FileExtensions).Distinct(StringComparer.OrdinalIgnoreCase);
+
     public static IArchiveReader Open(string path, NpkReadOptions? options = null,
         WpkOpenOptions? wpkOptions = null)
     {
         Span<byte> magic = stackalloc byte[4];
         using (var probe = SharedFile.OpenRead(path))
         {
-            probe.ReadExactly(magic);
+            magic = magic[..probe.ReadAtLeast(magic, magic.Length, false)];
         }
 
         if (magic.SequenceEqual("NXPK"u8) || magic.SequenceEqual("EXPK"u8))
@@ -35,6 +42,14 @@ public static class ArchiveFactory
         {
             var wpk = wpkOptions ?? new WpkOpenOptions();
             return new IdxWpkFile(path, wpk.MergeCounterpart, wpk.RestorePaths, wpk.GameId);
+        }
+
+        foreach (var provider in Providers.Value)
+        {
+            if (provider.TryOpen(path, magic) is { } archive)
+            {
+                return archive;
+            }
         }
 
         throw new InvalidDataException($"Unsupported archive: {path} (magic {Convert.ToHexString(magic)})");

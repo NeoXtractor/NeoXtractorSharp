@@ -586,103 +586,8 @@ public sealed class NpkFile : IArchiveReader
             }
         }
 
-        // Continuously strip simple wrappers and unpack nested payloads.
-        entry.UnwrapLayers.Clear();
-        var seenSignatures = new HashSet<(int, byte[])>(new ByteArrayKeyComparer());
         var entryPath = Options.EntryPaths?.GetValueOrDefault($"0x{entry.FileSignature:x}") ?? entry.Filename;
-        const int maxLayers = 32;
-        for (var layer = 0; layer < maxLayers; layer++)
-        {
-            var headLen = Math.Min(16, entry.Data.Length);
-            var signature = (entry.Data.Length, entry.Data[0..headLen]);
-            if (!seenSignatures.Add(signature))
-            {
-                break;
-            }
-
-            var stripped = Decompression.StripNoneWrapper(entry.Data);
-            if (!stripped.AsSpan().SequenceEqual(entry.Data))
-            {
-                entry.Data = stripped;
-                entry.UnwrapLayers.Add("NONE");
-                continue;
-            }
-
-            if (Decompression.CheckLz4Like(entry.Data))
-            {
-                byte[] unpacked;
-                try
-                {
-                    unpacked = Decompression.UnpackLz4Like(entry.Data);
-                }
-                catch
-                {
-                    break;
-                }
-                if (unpacked.Length > 0 && !unpacked.AsSpan().SequenceEqual(entry.Data))
-                {
-                    entry.Data = unpacked;
-                    entry.UnwrapLayers.Add("LZ4_LIKE");
-                    continue;
-                }
-            }
-
-            if (Decompression.CheckRotor(entry.Data))
-            {
-                byte[] unpacked;
-                try
-                {
-                    unpacked = Decompression.UnpackRotor(entry.Data);
-                }
-                catch (Exception exc)
-                {
-                    // The 2-byte marker can collide with ordinary payloads;
-                    // keep the original bytes rather than dropping the entry.
-                    Decompression.LogRotorFailure(entry.Filename, exc);
-                    break;
-                }
-
-                entry.DataFlags |= ArchiveEntryDataFlags.RotorPacked;
-                entry.Data = unpacked;
-                entry.UnwrapLayers.Add("ROTOR");
-                continue;
-            }
-
-            if (Decompression.CheckNxs3(entry.Data))
-            {
-                entry.DataFlags |= ArchiveEntryDataFlags.Nxs3Packed;
-                entry.Data = Decompression.UnpackNxs3(entry.Data);
-                entry.UnwrapLayers.Add("NXS3");
-                continue;
-            }
-
-            var gameLayer = UnwrapGamePayload(entry, entryPath);
-            if (gameLayer is not null)
-            {
-                entry.Data = gameLayer.Data;
-                entry.UnwrapLayers.Add(gameLayer.Name);
-                continue;
-            }
-
-            break;
-        }
-
-        var binary = Detection.IsBinary(entry.Data);
-        if (!binary)
-        {
-            entry.DataFlags |= ArchiveEntryDataFlags.Text;
-        }
-
-        var processed = FormatRegistry.ProcessEntryWithProcessors(entry);
-        if (processed && !Detection.IsBinary(entry.Data))
-        {
-            entry.DataFlags |= ArchiveEntryDataFlags.Text;
-        }
-
-        entry.Extension = Detection.GetExt(entry.Data, entry.DataFlags);
-        var category = Detection.GetFileCategory(entry.Extension);
-
-        Log.Debug($"Entry {entry.Filename}: {category}");
+        NpkPayloadProcessing.Process(entry, entryPath, UnwrapGamePayload);
     }
 
     private static NpkPayloadLayer? UnwrapGamePayload(ArchiveEntry entry, string entryPath)
@@ -703,23 +608,6 @@ public sealed class NpkFile : IArchiveReader
         {
             _stream.Dispose();
             _disposed = true;
-        }
-    }
-
-    private sealed class ByteArrayKeyComparer : IEqualityComparer<(int, byte[])>
-    {
-        public bool Equals((int, byte[]) x, (int, byte[]) y) =>
-            x.Item1 == y.Item1 && x.Item2.AsSpan().SequenceEqual(y.Item2.AsSpan());
-
-        public int GetHashCode((int, byte[]) obj)
-        {
-            var hash = new HashCode();
-            hash.Add(obj.Item1);
-            foreach (var b in obj.Item2)
-            {
-                hash.Add(b);
-            }
-            return hash.ToHashCode();
         }
     }
 }

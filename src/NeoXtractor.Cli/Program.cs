@@ -81,12 +81,12 @@ internal static class Program
     private static void PrintUsage()
     {
         Console.WriteLine("""
-            NeoXtractor CLI (.NET 11) - extract resources from NeoX NPK archives
+            NeoXtractor CLI (.NET 11) - extract resources from NeoX archives
 
             Usage:
-              neoxtractor-cli info     <npk> [--config <json>]
-              neoxtractor-cli list     <npk> [--config <json>] [--filter <glob>]
-              neoxtractor-cli extract  <npk> [-o <dir>] [--config <json>] [--filter <glob>] [--raw]
+              neoxtractor-cli info     <archive> [--config <json>]
+              neoxtractor-cli list     <archive> [--config <json>] [--filter <glob>]
+              neoxtractor-cli extract  <archive> [-o <dir>] [--config <json>] [--filter <glob>] [--raw]
               neoxtractor-cli image    <texture|archive> [-o <png>] [--ext <ext>|--entry <id|name>]
               neoxtractor-cli audio    <wem|bnk> [-o <out>] [--target ogg|opus|wav] [--list]
               neoxtractor-cli nbs      <nbs> [-o <ivf|mkv>] [--to ivf|mkv|info]
@@ -117,7 +117,8 @@ internal static class Program
               --restore-paths     Restore original vfs paths from THFB + path_index.bin (WPK only)
               --log-level <level> Debug|Info|Warning|Error|Critical
 
-            Supported containers: NXPK, EXPK, SKPW IDX + WPK, standalone FKPW WPK
+            Built-in containers: NXPK, EXPK, SKPW IDX + WPK, standalone FKPW WPK
+            Installed game plugins can open additional formats.
             """);
     }
 

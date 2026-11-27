@@ -44,7 +44,7 @@ internal static class XnScript
             Encoding.UTF8.GetBytes(module), "neox-py-encrypt-v2"u8);
 
         Span<uint> schedule = stackalloc uint[61];
-        EggyPartyCipher.ExpandScriptDecryptionKey(key, schedule);
+        EggyPartyCipher.ExpandDecryptionKey(key, schedule);
         Span<byte> first = stackalloc byte[BlockSize];
         EggyPartyCipher.DecryptBlock(data.AsSpan(HeaderSize, BlockSize), first, schedule);
         if ((first[0] & 0x0F) != 8 || (first[0] >> 4) > 7 || BinaryPrimitives.ReadUInt16BigEndian(first) % 31 != 0)

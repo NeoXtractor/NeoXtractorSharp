@@ -290,9 +290,9 @@ public partial class MainWindow : Window
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("Supported Files (*.npk *.expk *.idx *.wpk)")
+                new FilePickerFileType("Supported Archives")
                 {
-                    Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk"],
+                    Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", .. ArchiveFactory.PluginFileExtensions.Select(extension => "*" + extension)],
                 },
                 new FilePickerFileType("NPK Files (*.npk *.expk)") { Patterns = ["*.npk", "*.expk"] },
                 new FilePickerFileType("IDX Files (*.idx)") { Patterns = ["*.idx"] },
