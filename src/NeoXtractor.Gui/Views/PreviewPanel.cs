@@ -110,6 +110,7 @@ public sealed class PreviewPanel : UserControl
 
     public void Clear()
     {
+        _loadGeneration++;
         _currentEntry = null;
         _currentViewer = null;
         foreach (var viewer in _viewers)

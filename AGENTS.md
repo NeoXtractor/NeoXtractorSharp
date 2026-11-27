@@ -361,21 +361,23 @@ following as important architectural constraints:
 - The desktop runs open and decode scans on background tasks. `ArchiveScan`
   coordinates the entry scan and initial Wwise mapping. It requests
   `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)` workers. The loader
-  limits effective concurrency to the pending work and reader capability. The scan stores metadata and releases the entry
-  payloads. Preview and export can reload the bytes on demand.
-- Preserve the active load identity when posting progress and applying
-  an asynchronous reload. Handle cancellation at phase boundaries,
-  restore UI state on all exit paths, and let active workers finish
-  before disposing their handles. Close viewers when unloading the
-  archive and ensure queued callbacks cannot mutate a replacement session.
+  limits effective concurrency to the pending work and reader capability.
+  The scan stores metadata and releases the entry payloads.
+- The desktop's `ArchiveSession` owns the reader and runs background
+  reload and export work serially. Publish a preview's decoded payload
+  on the UI thread after verifying that its archive and row still exist.
+  Detach the archive and close its viewers before requesting disposal.
+  The session stops queued work and waits for an active operation before
+  closing the reader. Keep initial scans and mapping updates exclusive
+  with the other archive operations.
 - When enabled for a Wwise archive, mapping and bank expansion occur
   after the scan. Rebuild the row model when that step adds synthetic
   entries. Keep viewer and export naming consistent with restored paths.
-- GUI batch export and CLI `extract` currently iterate entries
-  serially. CLI `extract` decodes without publishing temporary
-  payloads to the archive cache. CLI `list` reads index metadata.
-  A scan speed change requires separate measurements from export or
-  metadata listing.
+- `ArchiveExport` owns desktop export, including name handling,
+  conversion, and writing. GUI and CLI exports iterate entries serially
+  and do not publish temporary payloads to the archive cache. The GUI
+  runs the batch off the dispatcher. CLI `list` reads index metadata.
+  Measure scan, export, and metadata listing separately.
 - Keep `GetExportData` and `GetExportFilename` paired with
   the same decoded flag. For a processed entry such as BXML, raw export
   selects the source bytes before the format processor when available.

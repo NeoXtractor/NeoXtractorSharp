@@ -1,0 +1,55 @@
+using NeoXtractor.Core.Archives;
+
+namespace NeoXtractor.Gui.Archives;
+
+internal sealed class ArchiveSession(IArchiveReader reader) : IAsyncDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private Task _pending = Task.CompletedTask;
+    private Task? _closeTask;
+
+    public IArchiveReader Reader { get; } = reader;
+
+    public Task<T> RunAsync<T>(Func<IArchiveReader, CancellationToken, T> operation)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closeTask is not null, this);
+            var previous = _pending;
+            var token = _stopping.Token;
+            var current = Task.Run(async () =>
+            {
+                await previous.ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                return operation(Reader, token);
+            });
+
+            // A failed caller must not prevent subsequent work or disposal.
+            _pending = Task.WhenAny(current);
+            return current;
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            return new ValueTask(_closeTask ??= CloseAsync(_pending));
+        }
+    }
+
+    private async Task CloseAsync(Task pending)
+    {
+        try
+        {
+            await _stopping.CancelAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            await pending.ConfigureAwait(false);
+            _stopping.Dispose();
+            Reader.Dispose();
+        }
+    }
+}

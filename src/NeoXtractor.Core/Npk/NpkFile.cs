@@ -13,6 +13,7 @@ namespace NeoXtractor.Core.Npk;
 public sealed class NpkFile : IArchiveReader
 {
     private readonly FileStream _stream;
+    private readonly Lock _statefulDecodeGate = new();
     private byte[]?[] _nxfnFiles;
     private Arc4? _arcKey;
     private ExpkKeyGenerator? _keyGenerator;
@@ -336,7 +337,12 @@ public sealed class NpkFile : IArchiveReader
     /// <summary>
     /// Loads an entry into the entry cache using the archive's own stream.
     /// </summary>
-    public NpkEntry LoadEntry(int index) => LoadEntry(index, _stream);
+    public NpkEntry LoadEntry(int index)
+    {
+        var entry = DecodeEntry(index);
+        PublishEntry(index, entry);
+        return entry;
+    }
 
     /// <summary>
     /// Loads an entry into the entry cache (load_entry).
@@ -361,6 +367,19 @@ public sealed class NpkFile : IArchiveReader
     public void PublishEntry(int index, NpkEntry entry) => Entries[index] = entry;
 
     private NpkEntry DecodeEntry(int index, Action<long, byte[]> readPayload)
+    {
+        if (CanDecodeConcurrently)
+        {
+            return DecodeEntryCore(index, readPayload);
+        }
+
+        lock (_statefulDecodeGate)
+        {
+            return DecodeEntryCore(index, readPayload);
+        }
+    }
+
+    private NpkEntry DecodeEntryCore(int index, Action<long, byte[]> readPayload)
     {
         var entry = new NpkEntry();
         var idx = Indices[index];
