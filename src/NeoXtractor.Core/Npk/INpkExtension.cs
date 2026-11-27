@@ -7,6 +7,8 @@ public interface INpkExtension
 
     string? FindEntryPath(ulong signature) => null;
 
+    IReadOnlyDictionary<string, string>? BuildEntryPathIndex(IReadOnlyList<string> paths) => null;
+
     NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data, string? configuredPath = null) => null;
 }
 

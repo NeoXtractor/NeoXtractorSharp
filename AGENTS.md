@@ -207,8 +207,12 @@ smallest useful extraction within the current solution.
   EggyParty XN key derivation needs the original module path with matching
   case. Preserve unresolved XN payloads as encrypted `.nxs` files.
   `eggyparty-script-paths <android-script.npk> -o <config.json>` builds an
-  `entry_signature_name_map` from a matching Android archive for use with
-  CLI `--config` or desktop configuration import.
+  `entry_path_list` from a matching Android archive for CLI `--config` or
+  desktop configuration import. The EggyParty plugin hashes the UTF-8
+  relative path with backslashes and the `.nxs` suffix using MurmurHash3
+  x86_32 with seed `0x9747B28C`. Keep path casing and verify the hash
+  against the source index when generating a list. Explicit
+  `entry_signature_name_map` mappings override calculated names.
 - Game-specific archive formats implement `IArchiveProvider` in their plugin.
   `ArchiveFactory` and the desktop file picker discover providers. The
   EggyParty plugin opens NXPP manifests with adjacent shard files and replays

@@ -11,4 +11,6 @@ public sealed record NpkReadOptions
 
     [JsonIgnore]
     public IReadOnlyDictionary<string, string>? EntryPaths { get; init; }
+
+    internal IReadOnlyDictionary<string, string>? IndexedEntryPaths { get; init; }
 }

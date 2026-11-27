@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Plugins;
@@ -44,9 +43,8 @@ internal sealed class ScriptPathsCommand : IGameCommand
         {
             throw new InvalidDataException("Script path recovery requires an NPK archive.");
         }
-        var config = new GameConfig { Name = $"EggyParty Scripts ({Path.GetFileNameWithoutExtension(input)})" };
-        var paths = config.EntrySignatureNameMap;
-        var ambiguous = new HashSet<string>();
+        var paths = new Dictionary<ulong, string>();
+        var ambiguous = new HashSet<ulong>();
         var unreadable = 0;
         for (var i = 0; i < archive.FileCount; i++)
         {
@@ -71,7 +69,7 @@ internal sealed class ScriptPathsCommand : IGameCommand
             {
                 continue;
             }
-            var signature = $"0x{entry.FileSignature:x}";
+            var signature = entry.FileSignature;
             if (!paths.TryAdd(signature, path) && !string.Equals(paths[signature], path, StringComparison.Ordinal))
             {
                 ambiguous.Add(signature);
@@ -87,10 +85,31 @@ internal sealed class ScriptPathsCommand : IGameCommand
             throw new InvalidDataException($"No script paths found in '{input}'. Use the corresponding Android script archive.");
         }
 
+        var hashedPaths = new List<string>(paths.Count);
+        var overrides = new Dictionary<string, string>();
+        foreach (var (signature, path) in paths)
+        {
+            if (ScriptPathIndex.GetSignature(path) == signature)
+            {
+                hashedPaths.Add(path);
+            }
+            else
+            {
+                overrides.Add($"0x{signature:x}", path);
+            }
+        }
+        hashedPaths.Sort(StringComparer.Ordinal);
+
         using var stream = File.Create(output);
-        JsonSerializer.Serialize(stream, config, JsonOptions);
+        JsonSerializer.Serialize(stream, new
+        {
+            Name = $"EggyParty Scripts ({Path.GetFileNameWithoutExtension(input)})",
+            EntryPathList = new NpkEntryPathList(EggyPartyPlugin.Id, hashedPaths),
+            EntrySignatureNameMap = overrides.Count > 0 ? overrides : null,
+        }, JsonOptions);
         Console.WriteLine($"Recovered {paths.Count} paths from {archive.FileCount} entries " +
-                          $"({unreadable} unreadable or encrypted, {ambiguous.Count} ambiguous signatures) -> {output}");
+                          $"({overrides.Count} explicit signatures, {unreadable} unreadable or encrypted, " +
+                          $"{ambiguous.Count} ambiguous signatures) -> {output}");
         return 0;
     }
 
@@ -102,8 +121,6 @@ internal sealed class ScriptPathsCommand : IGameCommand
         }
 
         var path = source[..^3].Replace('\\', '/');
-        return path.Contains(':') || path.Any(char.IsControl) || path.Split('/').Any(part => part is "" or "." or "..")
-            ? null
-            : path;
+        return ScriptPathIndex.IsModulePath(path) ? path : null;
     }
 }

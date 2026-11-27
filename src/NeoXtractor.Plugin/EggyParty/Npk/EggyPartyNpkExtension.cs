@@ -14,6 +14,9 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
 
     public string? FindEntryPath(ulong signature) => ScriptPaths.Value.GetValueOrDefault($"0x{signature:x}");
 
+    public IReadOnlyDictionary<string, string> BuildEntryPathIndex(IReadOnlyList<string> paths) =>
+        ScriptPathIndex.Build(paths);
+
     public NpkPayloadLayer? UnwrapPayload(ulong signature, string entryPath, byte[] data, string? configuredPath = null)
     {
         if (!data.AsSpan().StartsWith("XN"u8))
@@ -57,7 +60,8 @@ internal sealed class EggyPartyNpkExtension : INpkExtension
     {
         using var stream = typeof(EggyPartyNpkExtension).Assembly.GetManifestResourceStream("EggyParty.ScriptPaths.json")
             ?? throw new InvalidDataException("Missing embedded EggyParty script paths.");
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)
+        var paths = JsonSerializer.Deserialize<string[]>(stream)
             ?? throw new InvalidDataException("Invalid embedded EggyParty script paths.");
+        return ScriptPathIndex.Build(paths);
     }
 }

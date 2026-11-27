@@ -35,6 +35,7 @@ public sealed class EditConfigDialog : Window
     };
     private readonly ObservableCollection<MapRow> _rows = [];
     private readonly ListBox _mapList = new();
+    private readonly NpkEntryPathList? _entryPathList;
 
     public EditConfigDialog(GameConfig config)
     {
@@ -44,6 +45,7 @@ public sealed class EditConfigDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = ThemeBrushes.Background;
 
+        _entryPathList = config.EntryPathList;
         _nameBox.Text = config.Name;
         _infoSizeBox.Value = config.ReadOptions?.InfoSize ?? 0;
         _keyBox.Value = config.ReadOptions?.DecryptionKey is { } key ? unchecked((int)key) : 0;
@@ -204,6 +206,7 @@ public sealed class EditConfigDialog : Window
                 InfoSize = infoSize == 0 ? null : infoSize,
             },
             EntrySignatureNameMap = map,
+            EntryPathList = _entryPathList,
             WwiseEventMap = _wwiseCheck.IsChecked == true,
         };
     }

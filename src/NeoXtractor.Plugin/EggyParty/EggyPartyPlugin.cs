@@ -11,7 +11,8 @@ namespace NeoXtractor.Plugin.EggyParty;
 
 public sealed class EggyPartyPlugin : GamePlugin
 {
-    public override string GameId => "eggyparty";
+    internal const string Id = "eggyparty";
+    public override string GameId => Id;
     public override string DisplayName => "EggyParty";
 
     public override GameConfig CreateConfig() => new() { GameId = GameId, Name = DisplayName };

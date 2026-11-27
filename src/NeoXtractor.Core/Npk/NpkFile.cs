@@ -314,8 +314,9 @@ public sealed class NpkFile : IArchiveReader
             };
             var archiveName = i < names.Length && !string.IsNullOrEmpty(names[i]) ? names[i] : null;
             var companionName = i < companionNames.Length ? companionNames[i] : null;
-            index.Filename = archiveName ?? companionName ?? indexExtension?.FindEntryPath(index.FileSignature)
-                ?? $"0x{index.FileSignature:x}";
+            var signatureKey = $"0x{index.FileSignature:x}";
+            index.Filename = archiveName ?? companionName ?? Options.IndexedEntryPaths?.GetValueOrDefault(signatureKey)
+                ?? indexExtension?.FindEntryPath(index.FileSignature) ?? signatureKey;
 
             Log.Debug($"Index {i}: {index.GetInfo()}");
             _indices.Add(index);

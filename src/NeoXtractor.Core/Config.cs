@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using NeoXtractor.Core.Plugins;
 
 namespace NeoXtractor.Core;
 
@@ -21,6 +22,10 @@ public sealed record GameConfig
     [JsonPropertyName("entry_signature_name_map")]
     public Dictionary<string, string> EntrySignatureNameMap { get; set; } = [];
 
+    [JsonPropertyName("entry_path_list")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Npk.NpkEntryPathList? EntryPathList { get; set; }
+
     // Identity V special: merge base/hot IDX, expand banks, and label media
     // with Wwise event names.
     [JsonPropertyName("wwise_event_map")]
@@ -34,13 +39,32 @@ public sealed record GameConfig
     };
 
     /// <summary>Includes configured entry paths when opening an NPK.</summary>
-    public Npk.NpkReadOptions CreateNpkReadOptions(Npk.NpkReadOptions? fallback = null) =>
-        (ReadOptions ?? fallback ?? new Npk.NpkReadOptions()) with
+    public Npk.NpkReadOptions CreateNpkReadOptions(Npk.NpkReadOptions? fallback = null)
+    {
+        var options = ReadOptions ?? fallback ?? new Npk.NpkReadOptions();
+        var explicitPaths = EntrySignatureNameMap.Count > 0
+            ? EntrySignatureNameMap
+            : ReadOptions?.EntryPaths ?? fallback?.EntryPaths;
+        if (EntryPathList is null)
         {
-            EntryPaths = EntrySignatureNameMap.Count > 0
-                ? EntrySignatureNameMap
-                : ReadOptions?.EntryPaths ?? fallback?.EntryPaths,
-        };
+            return options with { EntryPaths = explicitPaths };
+        }
+
+        var plugin = GamePlugins.Get(EntryPathList.GameId);
+        var index = plugin?.NpkExtension?.BuildEntryPathIndex(EntryPathList.Paths)
+            ?? throw new InvalidDataException($"Game plugin '{EntryPathList.GameId}' cannot index NPK paths.");
+        if (explicitPaths is null || explicitPaths.Count == 0)
+        {
+            return options with { EntryPaths = index, IndexedEntryPaths = index };
+        }
+
+        var merged = new Dictionary<string, string>(index, StringComparer.Ordinal);
+        foreach (var (signature, path) in explicitPaths)
+        {
+            merged[signature] = path;
+        }
+        return options with { EntryPaths = merged, IndexedEntryPaths = index };
+    }
 
     /// <summary>Creates a config from file.</summary>
     public static GameConfig FromFile(string path)
@@ -88,6 +112,14 @@ public sealed record GameConfig
             foreach (var prop in map.EnumerateObject())
             {
                 config.EntrySignatureNameMap[prop.Name] = prop.Value.GetString() ?? string.Empty;
+            }
+        }
+        if (element.TryGetProperty("entry_path_list", out var list))
+        {
+            config.EntryPathList = list.Deserialize<Npk.NpkEntryPathList>();
+            if (config.EntryPathList is { } pathList && (string.IsNullOrWhiteSpace(pathList.GameId) || pathList.Paths is null))
+            {
+                throw new JsonException("An NPK path list requires game_id and paths.");
             }
         }
         if (element.TryGetProperty("wwise_event_map", out var wwise) && wwise.ValueKind == JsonValueKind.True)
