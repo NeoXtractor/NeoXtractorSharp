@@ -1,8 +1,9 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+using NeoXtractor.Core.Audio.Wwise.Mapping;
+using NeoXtractor.Core.Mapping;
+using NeoXtractor.Core.VFSHashTable;
 using Npk = NeoXtractor.Core.Npk;
 using Wpk = NeoXtractor.Core.Wpk;
 
@@ -137,7 +138,7 @@ public static class PathRestorer
                 return _wwiseCache;
             }
             _wwiseInitialized = true;
-            var path = IndexBuilder.BundledIndexPath();
+            var path = IdentityVWwiseIndex.BundledIndexPath();
             if (path is null)
             {
                 Log.Warning("Wwise event index not found (id5mapping/wwise)");
@@ -157,104 +158,13 @@ public static class PathRestorer
         }
     }
 
-    private static ushort U16(byte[] data, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset, 2));
-    private static uint U32(byte[] data, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset, 4));
-    private static int I32(byte[] data, int offset) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, 4));
+    /// <summary>Returns the available base and hot-update name tables for this package.</summary>
+    public static List<string> ThyCandidates(string idxPath) =>
+        IdentityVHashTablePaths.FindForArchive(idxPath, requireCompanion: true);
 
-    private static List<int> Fields(byte[] data, int node)
-    {
-        var attr = node - I32(data, node);
-        var count = Math.Max(0, (U16(data, attr) - 4) / 2);
-        var result = new List<int>(count);
-        for (var i = 0; i < count; i++)
-        {
-            result.Add(U16(data, attr + 4 + 2 * i));
-        }
-        return result;
-    }
-
-    private static int Target(byte[] data, int bas, List<int> fields, int index)
-    {
-        var address = bas + fields[index];
-        return address + (int)U32(data, address);
-    }
-
-    private static (byte[] Data, int RecordOffset, uint RecordCount, int KeyOffset, uint KeyCount) LoadTable(string path)
-    {
-        var data = File.ReadAllBytes(path);
-        var root = 8 + (int)U32(data, 8);
-        var parent = Target(data, root, Fields(data, root), 1);
-        var parentFields = Fields(data, parent);
-        var records = Target(data, parent, parentFields, 0);
-        var count = U32(data, records);
-        var keysNode = Target(data, parent, parentFields, 1);
-        var keys = Target(data, keysNode, Fields(data, keysNode), 0);
-        return (data, records + 4, count, keys + 4, U32(data, keys));
-    }
-
-    /// <summary>Return existing .thy files for a package, base first, hot last.</summary>
-    public static List<string> ThyCandidates(string idxPath)
-    {
-        idxPath = Path.GetFullPath(idxPath);
-        var idxDir = Path.GetDirectoryName(idxPath)!;
-        var stem = Path.GetFileNameWithoutExtension(idxPath);
-        var parent = Path.GetDirectoryName(idxDir)!;
-        string baseDir, hotDir;
-        if (string.Equals(Path.GetFileName(parent), "documents", StringComparison.OrdinalIgnoreCase))
-        {
-            var root = Path.GetDirectoryName(parent)!;
-            baseDir = Path.Combine(root, "thd");
-            hotDir = Path.Combine(parent, "thd");
-        }
-        else
-        {
-            baseDir = Path.Combine(parent, "thd");
-            hotDir = Path.Combine(parent, "Documents", "thd");
-        }
-
-        var result = new List<string>();
-        foreach (var directory in new[] { baseDir, hotDir })
-        {
-            var thy = Path.Combine(directory, stem + ".thy");
-            if (File.Exists(thy) && File.Exists(Path.ChangeExtension(thy, ".thh")))
-            {
-                result.Add(thy);
-            }
-        }
-        return result;
-    }
-
-    /// <summary>Return (key, item, md5 hex) rows for one .thy/.thh pair.</summary>
-    public static List<(uint Key, uint? Item, string Md5)> ReadThyRows(string thyPath)
-    {
-        var (data, recordOff, recordCount, keyOff, keyCount) = LoadTable(thyPath);
-        var thh = Path.ChangeExtension(thyPath, ".thh")!;
-        var (hdata, hrecordOff, hcount, _, _) = LoadTable(thh);
-
-        var keys = new uint[keyCount];
-        for (var i = 0; i < keyCount; i++)
-        {
-            keys[i] = U32(data, keyOff + 4 * i);
-        }
-        var items = new uint[hcount];
-        for (var i = 0; i < hcount; i++)
-        {
-            items[i] = U32(hdata, hrecordOff + 4 * i);
-        }
-
-        var rows = new List<(uint, uint?, string)>();
-        for (var i = 0; i < keys.Length; i++)
-        {
-            if (i >= recordCount)
-            {
-                break;
-            }
-            var record = data[(recordOff + 32 * i)..(recordOff + 32 * i + 32)];
-            rows.Add((keys[i], i < items.Length ? items[i] : null,
-                Convert.ToHexString(record[16..32]).ToLowerInvariant()));
-        }
-        return rows;
-    }
+    /// <summary>Returns keys, optional item hashes, and entry MD5s for a name table.</summary>
+    public static List<(uint Key, uint? Item, string Md5)> ReadThyRows(string thyPath) =>
+        VfsHashTable.ReadRows(thyPath).Select(row => (row.Key, row.Item, row.Md5)).ToList();
 
     /// <summary>
     /// Name every IDX row whose md5 matches a THFB record resolved through the
@@ -277,51 +187,10 @@ public static class PathRestorer
             return 0; // labelled by the dedicated Wwise event mapping instead
         }
 
-        var restored = 0;
         var index = GetPathIndex(pathIndexPath);
-        if (index is not null)
-        {
-            var candidates = thyPaths?.ToList() ?? ThyCandidates(idxPath);
-            var byMd5 = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var thyPath in candidates)
-            {
-                List<(uint Key, uint? Item, string Md5)> rows;
-                try
-                {
-                    rows = ReadThyRows(thyPath);
-                }
-                catch (Exception exc)
-                {
-                    Log.Error($"Failed to read THFB table {thyPath}: {exc.Message}");
-                    continue;
-                }
-
-                var found = 0;
-                foreach (var (key, item, md5) in rows)
-                {
-                    if (item is null)
-                    {
-                        continue;
-                    }
-                    var path = index.Lookup(key, item);
-                    if (path is not null)
-                    {
-                        byMd5[md5] = path;
-                        found++;
-                    }
-                }
-                Log.Info($"Path restore: {found}/{rows.Count} rows resolved from {Path.GetFileName(thyPath)}");
-            }
-
-            foreach (var record in reader.Indices)
-            {
-                if (byMd5.TryGetValue(record.RawHashHex, out var path) && record.Filename != path)
-                {
-                    record.Filename = path;
-                    restored++;
-                }
-            }
-        }
+        var restored = index is null
+            ? 0
+            : VfsPathRestorer.Restore(reader, thyPaths ?? ThyCandidates(idxPath), index);
 
         // `script` modules carry their own path; use it where the tables did not.
         if (stem == "script")

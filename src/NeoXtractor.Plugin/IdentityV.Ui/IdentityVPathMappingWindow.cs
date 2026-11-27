@@ -20,7 +20,7 @@ public sealed class IdentityVPathMappingWindow : Window
         new("Index (*.bin *.json *.gz)") { Patterns = ["*.bin", "*.json", "*.gz"] };
 
     private static readonly FilePickerFileType ThyFilter =
-        new("Name tables (*.thy)") { Patterns = ["*.thy"] };
+        new("Name tables (*.thy, *.thx)") { Patterns = ["*.thy", "*.thx"] };
 
     private readonly IdxWpkFile? _archive;
     private readonly string? _idxPath;
@@ -138,12 +138,12 @@ public sealed class IdentityVPathMappingWindow : Window
 
         _thyBaseBox.PlaceholderText = "base name table, optional (e.g. <root>/thd/wwise.thy)";
         AddFormRow(form, 1, "Name table (base)",
-            BuildBrowseRow(_thyBaseBox, "Open .thy", ThyFilter));
+            BuildBrowseRow(_thyBaseBox, "Open name table", ThyFilter));
 
         _thyHotBox.PlaceholderText =
             "hot-update name table, optional (e.g. <root>/Documents/thd/wwise.thy)";
         AddFormRow(form, 2, "Name table (hot update)",
-            BuildBrowseRow(_thyHotBox, "Open .thy", ThyFilter));
+            BuildBrowseRow(_thyHotBox, "Open name table", ThyFilter));
 
         try
         {
@@ -287,7 +287,7 @@ public sealed class IdentityVPathMappingWindow : Window
         if (thyPaths.Count == 0)
         {
             await ShowErrorAsync(
-                "No .thy name table was selected and none was found next to the package.");
+                "No .thy or .thx name table was selected and none was found next to the package.");
             return false;
         }
         foreach (var thyPath in thyPaths)
@@ -302,7 +302,7 @@ public sealed class IdentityVPathMappingWindow : Window
             {
                 await ShowErrorAsync(
                     $"Missing {Path.GetFileName(thh)} next to {Path.GetFileName(thyPath)}; "
-                    + "the .thy name table needs its .thh companion in the same folder.");
+                    + "the name table needs its .thh companion in the same folder.");
                 return false;
             }
         }

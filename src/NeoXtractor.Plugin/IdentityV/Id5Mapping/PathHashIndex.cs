@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using NeoXtractor.Core.Hashing;
+using NeoXtractor.Core.Mapping;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping;
 
@@ -7,7 +8,7 @@ namespace NeoXtractor.Plugin.IdentityV.Id5Mapping;
 /// Reader for the bundled ``NXTR`` path index (id5mapping/paths/path_restore.py).
 /// Index format: xxh32(relative path, seed 163) -> original vfs path.
 /// </summary>
-public sealed class PathHashIndex
+public sealed class PathHashIndex : IVfsPathIndex
 {
     private const uint Empty = 0xFFFFFFFF;
     private const int HeaderLength = 8 + 18 * 4; // "<8s18I"

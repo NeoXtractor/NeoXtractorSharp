@@ -1,6 +1,7 @@
 using NeoXtractor.Core.Plugins;
+using NeoXtractor.Plugin.IdentityV.Id5Mapping;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+using NeoXtractor.Core.Audio.Wwise.Mapping;
 
 namespace NeoXtractor.Plugin.IdentityV.Cli;
 
@@ -64,10 +65,10 @@ public sealed class WwiseIndexCommand : IGameCommand
                 }
                 var output = options.TryGetValue("out", out var outPath) && !string.IsNullOrWhiteSpace(outPath)
                     ? outPath
-                    : Path.Combine("id5mapping", "wwise", IndexBuilder.IndexFileName);
-                var index = IndexBuilder.BuildHashIndex(input);
-                index = IndexBuilder.MergeIndex(index, output);
-                var size = IndexBuilder.SaveIndex(index, output);
+                    : Path.Combine("id5mapping", "wwise", WwiseIndexFile.IndexFileName);
+                var index = IdentityVWwiseIndex.Build(input);
+                index = WwiseIndexFile.MergeIndex(index, output);
+                var size = WwiseIndexFile.SaveIndex(index, output);
                 Console.WriteLine($"events={index.Events.Count} size={(size + 1023) / 1024}KB -> {output}");
                 return 0;
             }

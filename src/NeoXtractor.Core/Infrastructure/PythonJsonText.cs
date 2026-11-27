@@ -1,13 +1,13 @@
 using System.Text;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
+namespace NeoXtractor.Core.Infrastructure;
 
 /// <summary>
 /// Minimal JSON string writer that matches Python's
 /// <c>json.dumps(..., ensure_ascii=False)</c> escaping, so index dumps written
 /// here are byte-identical to the Python tools.
 /// </summary>
-public static class PyJson
+public static class PythonJsonText
 {
     /// <summary>Quote a string exactly like Python's json encoder.</summary>
     public static string Quote(string value)

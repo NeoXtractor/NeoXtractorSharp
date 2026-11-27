@@ -6,6 +6,7 @@ namespace NeoXtractor.Core.Mapping;
 /// Wwise event/media mapping for one game. The GUI drives it through this
 /// contract so it never references a plugin assembly directly.
 /// </summary>
+/// <remarks>Plugins can use <see cref="Audio.Wwise.Mapping.WwiseEventIndex"/> to resolve events.</remarks>
 public interface IWwiseMapping
 {
     /// <summary>Index shipped next to the application, when the game bundles one.</summary>

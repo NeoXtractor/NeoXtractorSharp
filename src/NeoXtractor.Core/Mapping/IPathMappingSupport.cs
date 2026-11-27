@@ -7,15 +7,16 @@ namespace NeoXtractor.Core.Mapping;
 /// <c>NeoXtractor.Plugin.&lt;Game&gt;</c> assembly and registered through
 /// <see cref="PathMapping.Register"/>; Core only knows this contract.
 /// </summary>
+/// <remarks>Plugins can use <see cref="VfsPathRestorer"/> with their own path index.</remarks>
 public interface IPathMappingSupport
 {
     /// <summary>Restores entry names in <paramref name="archive"/>; returns the number renamed.</summary>
     int RestorePaths(IdxWpkFile archive, IReadOnlyList<string>? thyPaths = null, string? pathIndexPath = null);
 
-    /// <summary>Default .thy tables that sit next to <paramref name="idxPath"/>.</summary>
+    /// <summary>Default .thy or .thx tables that sit next to <paramref name="idxPath"/>.</summary>
     IReadOnlyList<string> ThyCandidates(string idxPath);
 
-    /// <summary>Reads the key -> md5 table from a .thy/.thh pair.</summary>
+    /// <summary>Reads the key to MD5 map from a VFS name table.</summary>
     IReadOnlyDictionary<uint, string> LoadThyKeys(string thyPath);
 
     /// <summary>Hash used to look up a vfs path in the name tables.</summary>

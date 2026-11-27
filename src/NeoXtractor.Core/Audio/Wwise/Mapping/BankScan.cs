@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using NeoXtractor.Core.Infrastructure;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+namespace NeoXtractor.Core.Audio.Wwise.Mapping;
 
 /// <summary>A single HIRC object: type, owning bank, and raw payload.</summary>
 public sealed class HircObject

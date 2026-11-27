@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using NeoXtractor.Core.Infrastructure;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 
@@ -95,11 +96,11 @@ public static class PathIndexJson
 
         var builder = new StringBuilder(contents.Paths.Count * 48 + 160);
         builder.Append('{');
-        builder.Append("\"format\":").Append(PyJson.Quote(Format)).Append(',');
+        builder.Append("\"format\":").Append(PythonJsonText.Quote(Format)).Append(',');
         builder.Append("\"version\":").Append(Version).Append(',');
         builder.Append("\"count\":").Append(contents.Paths.Count).Append(',');
         builder.Append("\"keys\":").Append(contents.Keys).Append(',');
-        builder.Append("\"built\":").Append(PyJson.Quote(built)).Append(',');
+        builder.Append("\"built\":").Append(PythonJsonText.Quote(built)).Append(',');
         builder.Append("\"paths\":[");
         for (var i = 0; i < contents.Paths.Count; i++)
         {
@@ -107,7 +108,7 @@ public static class PathIndexJson
             {
                 builder.Append(',');
             }
-            builder.Append(PyJson.Quote(contents.Paths[i]));
+            builder.Append(PythonJsonText.Quote(contents.Paths[i]));
         }
         builder.Append("]}");
         return builder.ToString();

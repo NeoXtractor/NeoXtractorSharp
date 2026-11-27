@@ -1,4 +1,4 @@
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+using NeoXtractor.Core.Audio.Wwise.Mapping;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 
@@ -30,7 +30,7 @@ public static class WwiseIndexConvert
             throw new ArgumentException("Source and target must differ");
         }
 
-        var events = IndexBuilder.LoadIndexEvents(sourcePath);
+        var events = WwiseIndexFile.LoadIndexEvents(sourcePath);
         var binary = IsBinary(sourcePath);
 
         if (binary)
@@ -44,7 +44,7 @@ public static class WwiseIndexConvert
             {
                 throw new ArgumentException("Input is already a binary index; use a .json target");
             }
-            IndexBuilder.SaveIndex(index, targetPath);
+            WwiseIndexFile.SaveIndex(index, targetPath);
         }
         else
         {
@@ -52,10 +52,10 @@ public static class WwiseIndexConvert
             {
                 throw new ArgumentException("Input is JSON; the target must be a .bin file");
             }
-            IndexBuilder.SaveBinaryEvents(events, targetPath);
+            WwiseIndexFile.SaveBinaryEvents(events, targetPath);
         }
 
-        var written = IndexBuilder.LoadIndexEvents(targetPath);
+        var written = WwiseIndexFile.LoadIndexEvents(targetPath);
         if (written.Count != events.Count)
         {
             throw new InvalidDataException(
@@ -77,9 +77,9 @@ public static class WwiseIndexConvert
     /// <summary>Human readable description of an index file.</summary>
     public static string Describe(string path)
     {
-        var events = IndexBuilder.LoadIndexEvents(path);
+        var events = WwiseIndexFile.LoadIndexEvents(path);
         var binary = IsBinary(path);
-        return $"format {IndexBuilder.IndexFormat}\nversion {IndexBuilder.IndexVersion}\n" +
+        return $"format {WwiseIndexFile.IndexFormat}\nversion {WwiseIndexFile.IndexVersion}\n" +
                $"storage {(binary ? "binary" : "json")}\nevents {events.Count}";
     }
 }

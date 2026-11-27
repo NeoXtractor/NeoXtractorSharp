@@ -1,6 +1,6 @@
 using System.Text;
 using NeoXtractor.Plugin.IdentityV.Id5Mapping;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
+using NeoXtractor.Core.VFSHashTable;
 using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.Wpk;
 
@@ -14,12 +14,14 @@ public sealed class IdentityVPathMapping : IGameMappingSupport
 
     public IReadOnlyList<string> ThyCandidates(string idxPath) => PathRestorer.ThyCandidates(idxPath);
 
-    public IReadOnlyDictionary<uint, string> LoadThyKeys(string thyPath) => Thy.LoadThyKeys(thyPath);
+    public IReadOnlyDictionary<uint, string> LoadThyKeys(string thyPath) => VfsHashTable.ReadKeys(thyPath);
 
-    public uint HashPath(string path) =>
+    public uint HashPath(string path) => HashVfsPath(path);
+
+    internal static uint HashVfsPath(string path) =>
         PathHashIndex.Xxh32(Encoding.UTF8.GetBytes(path), PathHashIndex.SeedKey);
 
-    public string? GuessThyPath(string idxPath) => Thy.GuessThyPath(idxPath);
+    public string? GuessThyPath(string idxPath) => IdentityVHashTablePaths.FindForArchive(idxPath, requireCompanion: false).FirstOrDefault();
 
     public string? BundledPathIndexPath() => PathRestorer.BundledPathIndexPath();
 

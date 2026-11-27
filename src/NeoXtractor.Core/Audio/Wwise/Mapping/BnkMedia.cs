@@ -7,7 +7,7 @@ using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
 using NeoXtractor.Core.Wpk;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+namespace NeoXtractor.Core.Audio.Wwise.Mapping;
 
 /// <summary>
 /// Turn banks stored inside a package into playable media entries

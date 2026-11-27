@@ -3,15 +3,14 @@ using System.IO.Compression;
 using System.Text;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Hashing;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+namespace NeoXtractor.Core.Audio.Wwise.Mapping;
 
 /// <summary>A distributable Wwise event hash index (index_builder.py).</summary>
 public sealed class WwiseIndex
 {
-    public string Format { get; init; } = IndexBuilder.IndexFormat;
-    public int Version { get; init; } = IndexBuilder.IndexVersion;
+    public string Format { get; init; } = WwiseIndexFile.IndexFormat;
+    public int Version { get; init; } = WwiseIndexFile.IndexVersion;
     public string Built { get; set; } = string.Empty;
     public Dictionary<uint, string> Events { get; set; } = [];
 }
@@ -25,66 +24,17 @@ public sealed class WwiseIndex
 /// exactly FNV-1(event name), so the index lets the tool turn any event found
 /// in a bank into its readable name.
 /// </summary>
-public static class IndexBuilder
+public static class WwiseIndexFile
 {
     public const string IndexFormat = "neoxtractor-wwise-event-hash-index";
     public const int IndexVersion = 1;
     public const string IndexFileName = "wwise_event_hash_index.bin";
 
-    private const string JsonFileName = "wwise_event_hash_index.json";
-    private const string GzFileName = JsonFileName + ".gz";
-
     /// <summary>magic + zlib'ed sorted u32 hashes, name offsets and pool.</summary>
     private static ReadOnlySpan<byte> BinMagic => "NXWE\0\0\0\0"u8;
 
-    /// <summary>Path of the index bundled with the Identity V mapping folder.</summary>
-    public static string? BundledIndexPath()
-    {
-        foreach (var root in AssetPaths.SearchRoots())
-        {
-            // Data shipped inside the plugin folder.
-            var pluginData = Path.Combine(root, "plugins", "IdentityV", "data");
-            foreach (var name in new[] { IndexFileName, GzFileName, JsonFileName })
-            {
-                var bundled = Path.Combine(pluginData, name);
-                if (File.Exists(bundled))
-                {
-                    return bundled;
-                }
-            }
-
-            var dataDir = Path.Combine(root, "id5mapping", "wwise");
-            foreach (var name in new[] { IndexFileName, GzFileName, JsonFileName })
-            {
-                var path = Path.Combine(dataDir, name);
-                if (File.Exists(path))
-                {
-                    return path;
-                }
-            }
-            var direct = Path.Combine(root, IndexFileName);
-            if (File.Exists(direct))
-            {
-                return direct;
-            }
-        }
-        return null;
-    }
-
-    /// <summary>
-    /// Return the bare event name of a possibly prefixed entry (tables such as
-    /// wwise_replace_event store names as
-    /// amb/Event|P_amb_static_racecourse_horse_vo_hit; banks always hash the
-    /// part after the last |).
-    /// </summary>
-    public static string NormalizeEventName(string name)
-    {
-        var index = name.LastIndexOf('|');
-        return (index >= 0 ? name[(index + 1)..] : name).Trim();
-    }
-
     /// <summary>Load event names from a .json / .json.gz file.</summary>
-    public static List<string> LoadEventNames(string path)
+    public static List<string> ReadJsonEventNames(string path)
     {
         path = Path.GetFullPath(path);
         string text;
@@ -95,15 +45,9 @@ public static class IndexBuilder
             using var reader = new StreamReader(gzip, Encoding.UTF8);
             text = reader.ReadToEnd();
         }
-        else if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-        {
-            text = File.ReadAllText(path, Encoding.UTF8);
-        }
         else
         {
-            // Decompiled tables are plain literals; read the keys without executing Python.
-            var keys = PythonEventTable.ReadKeys(path);
-            return keys.Select(NormalizeEventName).ToList();
+            text = File.ReadAllText(path, Encoding.UTF8);
         }
 
         using var document = System.Text.Json.JsonDocument.Parse(text);
@@ -114,7 +58,7 @@ public static class IndexBuilder
         var names = new List<string>();
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            names.Add(NormalizeEventName(property.Name));
+            names.Add(property.Name);
         }
         return names;
     }
@@ -310,10 +254,6 @@ public static class IndexBuilder
         };
     }
 
-    /// <summary>Build the index from an event list file (.json / .json.gz).</summary>
-    public static WwiseIndex BuildHashIndex(string eventsPath) =>
-        BuildHashIndex(LoadEventNames(eventsPath));
-
     /// <summary>
     /// Merge a freshly built index into an existing file, never dropping names.
     /// Event names can disappear from the game scripts while their banks (and
@@ -386,9 +326,9 @@ public static class IndexBuilder
     {
         var builder = new StringBuilder();
         builder.Append('{');
-        builder.Append("\"format\":").Append(PyJson.Quote(index.Format)).Append(',');
+        builder.Append("\"format\":").Append(PythonJsonText.Quote(index.Format)).Append(',');
         builder.Append("\"version\":").Append(index.Version).Append(',');
-        builder.Append("\"built\":").Append(PyJson.Quote(index.Built)).Append(',');
+        builder.Append("\"built\":").Append(PythonJsonText.Quote(index.Built)).Append(',');
         builder.Append("\"events\":{");
         var first = true;
         foreach (var (raw, name) in index.Events)
@@ -398,7 +338,7 @@ public static class IndexBuilder
                 builder.Append(',');
             }
             first = false;
-            builder.Append('"').Append(raw).Append("\":").Append(PyJson.Quote(name));
+            builder.Append('"').Append(raw).Append("\":").Append(PythonJsonText.Quote(name));
         }
         builder.Append("},\"stats\":{\"events\":").Append(index.Events.Count).Append("}}");
         return builder.ToString();

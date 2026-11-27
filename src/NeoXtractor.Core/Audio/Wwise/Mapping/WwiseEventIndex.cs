@@ -1,41 +1,23 @@
 using System.Diagnostics;
-using NeoXtractor.Core.Hashing;
-using NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 using NeoXtractor.Core.Infrastructure;
 
-namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Wwise;
+namespace NeoXtractor.Core.Audio.Wwise.Mapping;
 
 /// <summary>
-/// Resolve Wwise event names for the entries of an opened package
-/// (id5mapping/wwise/event_index.py).
-///
-/// Runtime pipeline (all data comes from the user's own installation):
-///   * shipped hash index: FNV-1(event name) -&gt; event name
-///   * the banks found inside the loaded package give event id -&gt; media shortIDs
-///     (event ids are FNV-1 hashes of the event names, so names come from the
-///     hash index)
-///   * wwise.thy turns every external shortID into the md5 used by the .idx, so
-///     package entries can be labelled without ever storing offsets
+/// Resolves event names through bank media short IDs and, when supplied by the host,
+/// maps media short IDs to archive entry hashes.
 /// </summary>
 public sealed class WwiseEventIndex
 {
-    public const uint VfsKeySeed = 163;
-
-    private Dictionary<uint, string> _thyKeys = [];
+    private Func<uint, string?>? _resolveMediaHash;
     private Dictionary<uint, string> _sidMd5 = [];
     private Dictionary<uint, string> _sidLabels = [];
     private Dictionary<string, string> _md5Labels = new(StringComparer.OrdinalIgnoreCase);
     private string? _hashIndexPath;
 
-    public Dictionary<string, object?> Events { get; } = new(StringComparer.Ordinal);
     public Dictionary<uint, string> NameByHash { get; private set; } = [];
     public Dictionary<uint, List<string>> ShortIdEvents { get; } = [];
     public Dictionary<string, List<string>> Md5Events { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public string? ThyPath { get; private set; }
-
-    /// <summary>Number of shortID -&gt; md5 records currently loaded from .thy.</summary>
-    public int ThyKeyCount => _thyKeys.Count;
-
 
     /// <summary>
     /// Load the distributable event hash index (binary or JSON). Re-loading the
@@ -52,15 +34,7 @@ public sealed class WwiseEventIndex
         }
 
         var started = Stopwatch.StartNew();
-        var events = IndexBuilder.LoadIndexEvents(path);
-
-        NameByHash = new Dictionary<uint, string>(events);
-        Events.Clear();
-        foreach (var name in events.Values)
-        {
-            Events[name] = null;
-        }
-
+        NameByHash = WwiseIndexFile.LoadIndexEvents(path);
         _hashIndexPath = path;
         Log.Info($"Wwise event hash index: {NameByHash.Count} names from {path} in {started.Elapsed.TotalMilliseconds:F1} ms");
         return NameByHash.Count;
@@ -69,107 +43,12 @@ public sealed class WwiseEventIndex
     /// <summary>Forces the next <see cref="LoadHashIndex"/> to re-read the file.</summary>
     public void InvalidateHashIndex() => _hashIndexPath = null;
 
-    /// <summary>Load the hash index shipped in id5mapping/wwise/, if available.</summary>
-    public int LoadBundledIndex()
+    /// <summary>Sets the host's mapping from media short IDs to archive hashes.</summary>
+    public void SetMediaHashResolver(Func<uint, string?>? resolver)
     {
-        var path = IndexBuilder.BundledIndexPath();
-        if (path is null)
-        {
-            Log.Warning("Wwise: bundled event hash index not found in id5mapping/wwise/");
-            return 0;
-        }
-        return LoadHashIndex(path);
-    }
-
-    /// <summary>Load a .thy table and resolve mounted shortIDs to package md5 names.</summary>
-    public int LoadThy(string? path)
-    {
-        if (string.IsNullOrEmpty(path))
-        {
-            return 0;
-        }
-        path = Path.GetFullPath(path);
-        _thyKeys = Thy.LoadThyKeys(path);
-        ThyPath = path;
-        Log.Info($"Wwise .thy: {_thyKeys.Count} keys loaded from {path}");
+        _resolveMediaHash = resolver;
         Rebuild();
-        return _thyKeys.Count;
     }
-
-    /// <summary>Load several .thy tables; later files override earlier ones.</summary>
-    public int LoadThyFiles(IEnumerable<string> paths)
-    {
-        var merged = new Dictionary<uint, string>();
-        var loaded = new List<string>();
-        foreach (var path in paths)
-        {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-            {
-                continue;
-            }
-            foreach (var (key, md5) in Thy.LoadThyKeys(path))
-            {
-                merged[key] = md5;
-            }
-            loaded.Add(Path.GetFullPath(path));
-        }
-        if (merged.Count == 0)
-        {
-            return 0;
-        }
-        _thyKeys = merged;
-        ThyPath = loaded[^1];
-        Log.Info($"Wwise .thy: {_thyKeys.Count} keys merged from {string.Join(", ", loaded)}");
-        Rebuild();
-        return _thyKeys.Count;
-    }
-
-    /// <summary>Load a .thy and its base/hot counterpart (the hot table wins).</summary>
-    public int LoadThyPair(string path) => LoadThyFiles(ThyPairFromThy(path));
-
-    /// <summary>
-    /// Load the .thy tables belonging to an opened .idx, if they can be guessed.
-    /// A hot update package only carries changed files, so the base table is
-    /// loaded first and the Documents copy overrides it.
-    /// </summary>
-    public string? AutodetectThy(string? idxPath)
-    {
-        if (_thyKeys.Count > 0)
-        {
-            return ThyPath;
-        }
-        var paths = ThyPair(idxPath ?? string.Empty);
-        if (paths.Count == 0)
-        {
-            var guess = Thy.GuessThyPath(idxPath ?? string.Empty);
-            if (guess is not null)
-            {
-                paths = [guess];
-            }
-        }
-        var merged = new Dictionary<uint, string>();
-        foreach (var path in paths)
-        {
-            if (!File.Exists(path))
-            {
-                continue;
-            }
-            foreach (var (key, md5) in Thy.LoadThyKeys(path))
-            {
-                merged[key] = md5;
-            }
-        }
-        if (merged.Count == 0)
-        {
-            return null;
-        }
-        _thyKeys = merged;
-        ThyPath = paths.Count > 0 ? paths[^1] : null;
-        Log.Info($"Wwise .thy: {_thyKeys.Count} keys merged from {string.Join(", ", paths)}");
-        Rebuild();
-        return ThyPath;
-    }
-
 
     /// <summary>Walk the banks of the loaded package and mount their events.</summary>
     public int MountBanks(IEnumerable<byte[]> bankData)
@@ -230,12 +109,12 @@ public sealed class WwiseEventIndex
     {
         Md5Events.Clear();
         _sidMd5.Clear();
-        if (_thyKeys.Count > 0)
+        if (_resolveMediaHash is not null)
         {
             foreach (var (sid, names) in ShortIdEvents)
             {
-                var key = XxHash.Hash32(System.Text.Encoding.UTF8.GetBytes($"{sid}.wem"), VfsKeySeed);
-                if (_thyKeys.TryGetValue(key, out var md5) && !string.IsNullOrEmpty(md5))
+                var md5 = _resolveMediaHash(sid);
+                if (!string.IsNullOrEmpty(md5))
                 {
                     _sidMd5[sid] = md5;
                     if (!Md5Events.TryGetValue(md5, out var merged))
@@ -342,64 +221,4 @@ public sealed class WwiseEventIndex
     /// <summary>Unique display label for a package entry.</summary>
     public string? LabelForMd5(string md5Hex) =>
         _md5Labels.TryGetValue((md5Hex ?? string.Empty).ToLowerInvariant(), out var label) ? label : null;
-
-    /// <summary>Return [base thy, hot thy] for a given .thy, skipping missing files.</summary>
-    public static List<string> ThyPairFromThy(string thyPath)
-    {
-        thyPath = Path.GetFullPath(thyPath);
-        var thyDir = Path.GetDirectoryName(thyPath)!;
-        var name = Path.GetFileName(thyPath);
-        var parent = Path.GetDirectoryName(thyDir)!;
-        string baseThy;
-        string hotThy;
-        if (string.Equals(Path.GetFileName(parent), "documents", StringComparison.OrdinalIgnoreCase))
-        {
-            baseThy = Path.Combine(Path.GetDirectoryName(parent)!, Path.GetFileName(thyDir), name);
-            hotThy = thyPath;
-        }
-        else
-        {
-            baseThy = thyPath;
-            hotThy = Path.Combine(parent, "Documents", Path.GetFileName(thyDir), name);
-        }
-        return new[] { baseThy, hotThy }.Where(File.Exists).ToList();
-    }
-
-    /// <summary>Return [base thy, hot thy] for an IDX, skipping missing files.</summary>
-    public static List<string> ThyPair(string idxPath)
-    {
-        idxPath = Path.GetFullPath(string.IsNullOrEmpty(idxPath)
-            ? Path.Combine(Directory.GetCurrentDirectory(), "missing.idx")
-            : idxPath);
-        var idxDir = Path.GetDirectoryName(idxPath)!;
-        var name = Path.GetFileName(idxPath);
-        var parent = Path.GetDirectoryName(idxDir)!;
-        string baseIdx;
-        string hotIdx;
-        if (string.Equals(Path.GetFileName(parent), "documents", StringComparison.OrdinalIgnoreCase))
-        {
-            baseIdx = Path.Combine(Path.GetDirectoryName(parent)!, Path.GetFileName(idxDir), name);
-            hotIdx = idxPath;
-        }
-        else
-        {
-            baseIdx = idxPath;
-            hotIdx = Path.Combine(parent, "Documents", Path.GetFileName(idxDir), name);
-        }
-
-        var paths = new List<string>();
-        foreach (var candidate in new[] { baseIdx, hotIdx })
-        {
-            if (!File.Exists(candidate))
-            {
-                continue;
-            }
-            var guess = Thy.GuessThyPath(candidate);
-            if (guess is not null && File.Exists(guess))
-            {
-                paths.Add(guess);
-            }
-        }
-        return paths;
-    }
 }
