@@ -49,7 +49,7 @@ public sealed class IdxWpkFile : IArchiveReader
     private readonly Lock _handleGate = new();
     private readonly Lock _loadFailureGate = new();
     private readonly Dictionary<string, int> _loadFailureCounts = [];
-    private readonly Dictionary<string, string> _wpkOpenFailures = [];
+    private readonly HashSet<string> _failedAltOpens = [];
 
     public int MissingEntryCount => Volatile.Read(ref _missingEntryCount);
     public int PartialEntryCount => Volatile.Read(ref _partialEntryCount);
@@ -100,9 +100,17 @@ public sealed class IdxWpkFile : IArchiveReader
             Mode = "wpk";
             WpkPath = filePath;
             Log.Info($"Opening standalone WPK file: {WpkPath}");
-            using var file = SharedFile.OpenRead(WpkPath);
-            WpkSize = WpkStandalone.ReadHeader(file);
-            Indices.AddRange(WpkStandalone.ScanIndices(file));
+            try
+            {
+                var file = PathResolver.GetWpkHandle(0) ?? throw new FileNotFoundException("WPK is missing.", WpkPath);
+                WpkSize = WpkStandalone.ReadHeader(file);
+                Indices.AddRange(WpkStandalone.ScanIndices(file));
+            }
+            catch
+            {
+                PathResolver.Close();
+                throw;
+            }
             FileCount = Indices.Count;
             CustomWpkPaths[0] = WpkPath;
         }
@@ -253,6 +261,7 @@ public sealed class IdxWpkFile : IArchiveReader
             return PathResolver.GetWpkHandle(pkgId);
         }
         var key = $"{altDir}|{pkgId}";
+        bool retrySharingViolations;
         lock (_handleGate)
         {
             if (_altHandleCache.TryGetValue(key, out var cached))
@@ -260,12 +269,7 @@ public sealed class IdxWpkFile : IArchiveReader
                 return cached;
             }
 
-            // Every row of an unavailable package would otherwise repeat the open
-            // (and its retries), so the failure is remembered for the session.
-            if (_wpkOpenFailures.TryGetValue(key, out var failure))
-            {
-                throw new IOException(failure);
-            }
+            retrySharingViolations = !_failedAltOpens.Contains(key);
         }
 
         FileStream? handle = null;
@@ -290,13 +294,13 @@ public sealed class IdxWpkFile : IArchiveReader
             {
                 try
                 {
-                    handle = SharedFile.OpenRead(candidate);
+                    handle = SharedFile.OpenRead(candidate, retrySharingViolations);
                 }
-                catch (IOException exception)
+                catch (IOException)
                 {
                     lock (_handleGate)
                     {
-                        _wpkOpenFailures[key] = exception.Message;
+                        _failedAltOpens.Add(key);
                     }
 
                     throw;
@@ -312,6 +316,7 @@ public sealed class IdxWpkFile : IArchiveReader
                 handle?.Dispose();
                 return existing;
             }
+            _failedAltOpens.Remove(key);
             _altHandleCache[key] = handle;
             return handle;
         }
@@ -461,7 +466,7 @@ public sealed class IdxWpkFile : IArchiveReader
 
     private static void MarkLoadError(NpkEntry entry, string message, string reason)
     {
-        entry.Data = [];
+        entry.ReleaseData();
         entry.Extension = "bin";
         entry.Category = Detection.GetFileCategory(entry.Extension);
         entry.DataFlags |= NpkEntryDataFlags.Error;
@@ -647,7 +652,7 @@ public sealed class IdxWpkFile : IArchiveReader
                 handle?.Dispose();
             }
             _altHandleCache.Clear();
-            _wpkOpenFailures.Clear();
+            _failedAltOpens.Clear();
         }
         _wpkCache.Clear();
     }

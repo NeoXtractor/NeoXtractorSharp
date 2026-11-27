@@ -50,7 +50,6 @@ public partial class MainWindow : Window
     private GameConfig? _config;
     private IWwiseMapping? _wwiseIndex;
     private bool _loading;
-    private bool _loadingCancelled;
     private CancellationTokenSource? _loadCancellation;
     private bool _listLocked;
     private bool _suppressConfigChange;
@@ -124,11 +123,7 @@ public partial class MainWindow : Window
         NpkFileListBox.DoubleTapped += OnListDoubleTapped;
         NpkFileListBox.AddHandler(PointerPressedEvent, OnListPointerPressed, RoutingStrategies.Tunnel);
 
-        CancelButton.Click += (_, _) =>
-        {
-            _loadingCancelled = true;
-            _loadCancellation?.Cancel();
-        };
+        CancelButton.Click += (_, _) => _loadCancellation?.Cancel();
         ExtractAllButton.Click += async (_, _) => await ExtractAllAsync(false);
         ExtractFilteredButton.Click += async (_, _) => await ExtractAllAsync(true);
         Closing += OnClosing;
@@ -269,9 +264,15 @@ public partial class MainWindow : Window
 
     private async Task LoadArchiveAsync(string path)
     {
+        if (_loading)
+        {
+            return;
+        }
+
         UnloadNpk();
+        using var cancellation = new CancellationTokenSource();
+        _loadCancellation = cancellation;
         _loading = true;
-        _loadingCancelled = false;
         Title = $"NeoXtractor - {Path.GetFileName(path)}";
         OpenFileMenuItem.IsEnabled = false;
         ActiveConfigComboBox.IsEnabled = false;
@@ -293,9 +294,10 @@ public partial class MainWindow : Window
                     MergeCounterpart = wwise,
                     RestorePaths = wwise,
                     GameId = gameId,
-                }));
+                }), cancellation.Token);
 
             _file = reader;
+            cancellation.Token.ThrowIfCancellationRequested();
             Preview.Archive = reader;
 
             _allRows.Clear();
@@ -321,68 +323,52 @@ public partial class MainWindow : Window
 
             var published = 0;
             long releasedSinceGc = 0;
-            using var cancellation = new CancellationTokenSource();
-            _loadCancellation = cancellation;
-            try
-            {
-                // Decoding is decompression- and detection-heavy, so it scales with
-                // cores; the upper bound keeps decoded payloads in flight (and
-                // therefore the working set) from growing with the core count.
-                var degree = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
-                await Task.Run(
-                    () => ParallelEntryLoader.Load(
-                        reader,
-                        indices,
-                        degree,
-                        cancellation.Token,
-                        retainData: false,
-                        index =>
+            // Decoding is decompression- and detection-heavy, so it scales with
+            // cores; the upper bound keeps decoded payloads in flight (and
+            // therefore the working set) from growing with the core count.
+            var degree = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
+            await Task.Run(
+                () => ParallelEntryLoader.Load(
+                    reader,
+                    indices,
+                    degree,
+                    cancellation.Token,
+                    retainData: false,
+                    index =>
+                    {
+                        // The loader releases each payload right after this
+                        // callback, so entries other than the Wwise banks are
+                        // reloaded on demand instead of staying in memory.
+                        var released = reader.FindEntryById(index)?.FileOriginalLength ?? 0;
+                        if (released > 0)
                         {
-                            // The loader releases each payload right after this
-                            // callback, so entries other than the Wwise banks are
-                            // reloaded on demand instead of staying in memory.
-                            var released = reader.FindEntryById(index)?.FileOriginalLength ?? 0;
-                            if (released > 0)
+                            releasedSinceGc += released;
+                            // Large arrays live on the LOH, which is only
+                            // reclaimed by a gen2 collection; without this a
+                            // multi-gigabyte package keeps its working set even
+                            // though nothing references the payloads.
+                            if (releasedSinceGc > 256L * 1024 * 1024)
                             {
-                                releasedSinceGc += released;
-                                // Large arrays live on the LOH, which is only
-                                // reclaimed by a gen2 collection; without this a
-                                // multi-gigabyte package keeps its working set even
-                                // though nothing references the payloads.
-                                if (releasedSinceGc > 256L * 1024 * 1024)
+                                releasedSinceGc = 0;
+                                GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                            }
+                        }
+
+                        var done = ++published;
+                        if ((done & 127) == 0)
+                        {
+                            Dispatcher.UIThread.Post(() =>
+                            {
+                                if (ReferenceEquals(_loadCancellation, cancellation) &&
+                                    !cancellation.IsCancellationRequested)
                                 {
-                                    releasedSinceGc = 0;
-                                    GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+                                    LoadingProgressBar.Value = done;
                                 }
-                            }
-
-                            var done = ++published;
-                            if ((done & 127) == 0)
-                            {
-                                Dispatcher.UIThread.Post(() =>
-                                {
-                                    if (LoadingProgressBar.IsVisible)
-                                    {
-                                        LoadingProgressBar.Value = done;
-                                    }
-                                });
-                            }
-                        }),
-                    cancellation.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                Log.Info($"Archive load cancelled: {path}");
-            }
-            finally
-            {
-                _loadCancellation = null;
-            }
-
-            if (_loadingCancelled)
-            {
-                return;
-            }
+                            });
+                        }
+                    }),
+                cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
 
             for (var i = 0; i < _allRows.Count; i++)
             {
@@ -411,7 +397,8 @@ public partial class MainWindow : Window
                     index.ExpandBanks(idxFile, dedupeMedia);
                     index.ApplyBankLabels(idxFile);
                     return index;
-                });
+                }, cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
                 RebuildRows();
 
                 // Bank payloads and the media they inline are no longer needed
@@ -427,6 +414,10 @@ public partial class MainWindow : Window
 
             FilterAppliedRows();
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Log.Info($"Archive load cancelled: {path}");
+        }
         catch (Exception exception)
         {
             Log.Error($"Failed to load archive: {exception.Message}");
@@ -435,13 +426,14 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _loadCancellation = null;
             _loading = false;
             LoadingProgressBar.IsVisible = false;
             CancelButton.IsVisible = false;
             OpenFileMenuItem.IsEnabled = true;
             ActiveConfigComboBox.IsEnabled = true;
             SetListLocked(false);
-            if (_loadingCancelled)
+            if (cancellation.IsCancellationRequested)
             {
                 UnloadNpk();
             }
@@ -499,13 +491,8 @@ public partial class MainWindow : Window
         }
         try
         {
-            var name = row.Entry.Filename;
             var entry = _file.LoadEntry(row.Row);
-            if (!string.IsNullOrEmpty(name))
-            {
-                entry.Filename = name;
-            }
-            row.Entry = entry;
+            ApplyReloadedEntry(row, entry);
             return entry;
         }
         catch (Exception exception)
@@ -521,7 +508,8 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task<NpkEntry?> EnsureRowDataAsync(EntryRow? row)
     {
-        if (row?.Entry is null || _file is null)
+        var reader = _file;
+        if (row?.Entry is null || reader is null)
         {
             return row?.Entry;
         }
@@ -531,19 +519,33 @@ public partial class MainWindow : Window
         }
         try
         {
-            var name = row.Entry.Filename;
-            var loaded = await Task.Run(() => _file.LoadEntry(row.Row));
-            if (!string.IsNullOrEmpty(name))
+            var entry = await Task.Run(() => reader.LoadEntry(row.Row));
+            if (!ReferenceEquals(_file, reader))
             {
-                loaded.Filename = name;
+                return null;
             }
-            row.Entry = loaded;
-            return loaded;
+            ApplyReloadedEntry(row, entry);
+            return entry;
         }
         catch (Exception exception)
         {
             Log.Error($"Failed to reload entry {row.Row}: {exception.Message}");
             return null;
+        }
+    }
+
+    private void ApplyReloadedEntry(EntryRow row, NpkEntry entry)
+    {
+        var wasUnavailable = row.Entry?.FormatMetadata.ContainsKey("load_error") == true;
+        if (!wasUnavailable && row.Entry is { } previous && !string.IsNullOrEmpty(previous.Filename))
+        {
+            entry.Filename = previous.Filename;
+        }
+
+        row.Entry = entry;
+        if (wasUnavailable || entry.FormatMetadata.ContainsKey("load_error"))
+        {
+            RefreshRowName(row);
         }
     }
 
@@ -847,6 +849,12 @@ public partial class MainWindow : Window
                 {
                     continue;
                 }
+                if (row.Entry.FormatMetadata.TryGetValue("load_error", out var loadError))
+                {
+                    failures.Add($"{row.Entry.Filename}: {loadError}");
+                    continue;
+                }
+
                 var relative = ExportRelativePath(row.Entry.GetExportFilename(decoded), row.Row);
                 var output = Path.Combine(root, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -911,7 +919,7 @@ public partial class MainWindow : Window
         {
             var details = string.Join("\n", failures.Take(3));
             await ShowMessageAsync("Export failed",
-                $"{failures.Count} file(s) could not be converted. No original file was substituted.\n{details}",
+                $"{failures.Count} file(s) could not be exported.\n{details}",
                 okOnly: true);
         }
     }

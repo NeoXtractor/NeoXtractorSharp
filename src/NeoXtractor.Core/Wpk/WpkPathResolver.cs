@@ -12,7 +12,7 @@ public sealed class WpkPathResolver
     private readonly IdxWpkFile _reader;
     private readonly Dictionary<string, FileStream?> _handleCache = [];
     private readonly Dictionary<string, string> _slotDirCache = [];
-    private readonly Dictionary<string, string> _openFailures = [];
+    private readonly HashSet<string> _failedOpens = [];
     private readonly Lock _gate = new();
 
     public WpkPathResolver(IdxWpkFile reader) => _reader = reader;
@@ -168,13 +168,6 @@ public sealed class WpkPathResolver
                 return cached;
             }
 
-            // Remember a failed open so every row of the same package fails fast
-            // instead of repeating the attempt and its retries.
-            if (_openFailures.TryGetValue(key, out var failure))
-            {
-                throw new IOException(failure);
-            }
-
             var wpkPath = FindWpkPath(pkgId);
             if (!File.Exists(wpkPath))
             {
@@ -186,14 +179,16 @@ public sealed class WpkPathResolver
             FileStream handle;
             try
             {
-                handle = SharedFile.OpenRead(wpkPath);
+                // Retry the open on later rows, but wait out sharing violations only once.
+                handle = SharedFile.OpenRead(wpkPath, retrySharingViolations: !_failedOpens.Contains(key));
             }
-            catch (IOException exception)
+            catch (IOException)
             {
-                _openFailures[key] = exception.Message;
+                _failedOpens.Add(key);
                 throw;
             }
 
+            _failedOpens.Remove(key);
             _handleCache[key] = handle;
             return handle;
         }
@@ -208,7 +203,7 @@ public sealed class WpkPathResolver
                 handle?.Dispose();
             }
             _handleCache.Clear();
-            _openFailures.Clear();
+            _failedOpens.Clear();
         }
     }
 }

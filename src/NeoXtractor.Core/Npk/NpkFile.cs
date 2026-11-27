@@ -54,8 +54,16 @@ public sealed class NpkFile : IArchiveReader
 
         _stream = SharedFile.OpenRead(filePath);
 
-        ReadHeader();
-        ReadIndices();
+        try
+        {
+            ReadHeader();
+            ReadIndices();
+        }
+        catch
+        {
+            _stream.Dispose();
+            throw;
+        }
     }
 
     private void ReadHeader()
