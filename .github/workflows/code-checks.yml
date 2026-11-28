@@ -1,0 +1,43 @@
+name: Code checks
+
+on:
+  push:
+    branches: [test]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Release checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore NeoXtractor.slnx
+
+      - name: Build and run .NET analyzers
+        run: dotnet build NeoXtractor.slnx --configuration Release --no-restore -warnaserror -p:EnableNETAnalyzers=true
+
+      - name: Check CLI startup
+        run: dotnet run --project src/NeoXtractor.Cli --configuration Release --no-build -- --version
