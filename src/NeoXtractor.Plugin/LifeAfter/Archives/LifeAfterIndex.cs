@@ -115,9 +115,10 @@ internal static class LifeAfterIndex
                     return;
                 }
 
-                var entry = ReadEntry(record, id, hasGpkHeader: true);
+                var fileHeaderOffset = blockStart + recordOffset;
+                var entry = ReadEntry(record, id, hasGpkHeader: true, blockStart);
                 var sizeWithPadding = ((long)entry.StoredLength + 3) & ~3L;
-                ValidateRange(recordOffset, GpkFileHeaderSize + sizeWithPadding, indexEnd, blockEnd, "GPK payload");
+                ValidateRange(fileHeaderOffset, GpkFileHeaderSize + sizeWithPadding, indexEnd, blockEnd, "GPK payload");
                 entries.Add(entry);
             });
             blockStart += nextSpan;
@@ -125,9 +126,9 @@ internal static class LifeAfterIndex
         return entries;
     }
 
-    private static LifeAfterEntry ReadEntry(ReadOnlySpan<byte> record, ulong id, bool hasGpkHeader)
+    private static LifeAfterEntry ReadEntry(ReadOnlySpan<byte> record, ulong id, bool hasGpkHeader, long blockStart = 0)
     {
-        var offset = (long)UInt32(record, 0) + (hasGpkHeader ? GpkFileHeaderSize : 0);
+        var offset = blockStart + UInt32(record, 0) + (hasGpkHeader ? GpkFileHeaderSize : 0);
         return new LifeAfterEntry(id, offset, UInt32(record, 4), UInt32(record, 8),
             UInt32(record, 12), UInt32(record, 16), UInt32(record, 20), hasGpkHeader);
     }
