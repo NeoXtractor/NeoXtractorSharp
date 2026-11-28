@@ -9,6 +9,7 @@
     <Project Path="src/NeoXtractor.Plugin/IdentityV/NeoXtractor.Plugin.IdentityV.csproj" />
     <Project Path="src/NeoXtractor.Plugin/Hpma/NeoXtractor.Plugin.Hpma.csproj" />
     <Project Path="src/NeoXtractor.Plugin/InflaNew/NeoXtractor.Plugin.InflaNew.csproj" />
+    <Project Path="src/NeoXtractor.Plugin/LifeAfter/NeoXtractor.Plugin.LifeAfter.csproj" />
     <Project Path="src/NeoXtractor.Plugin/OmyOmrc/NeoXtractor.Plugin.OmyOmrc.csproj" />
     <Project Path="src/NeoXtractor.Plugin/Smc/NeoXtractor.Plugin.Smc.csproj" />
     <Project Path="src/NeoXtractor.Plugin/Wj/NeoXtractor.Plugin.Wj.csproj" />

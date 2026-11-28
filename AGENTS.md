@@ -56,7 +56,7 @@ The GUI uses Avalonia, with OpenGL and LibVLC in the viewer stack.
 | `src/NeoXtractor.Cli` | Command-line startup, arguments, command dispatch, and batch workflows | Core |
 | `src/NeoXtractor.Gui` | Desktop startup, archive sessions, settings, themes, and resource viewers | Core, Gui.Abstractions |
 | `src/NeoXtractor.Gui.Abstractions` | `IGameUiExtension` and desktop-facing contracts | Core, with Avalonia as a package dependency |
-| `src/NeoXtractor.Plugin/{EggyParty,Generic,Hpma,IdentityV,InflaNew,OmyOmrc,Smc,Wj}` | Eight headless game plugins: game definitions, config defaults, and supported game-specific extensions | Core, inherited from the plugin build props |
+| `src/NeoXtractor.Plugin/{EggyParty,Generic,Hpma,IdentityV,InflaNew,LifeAfter,OmyOmrc,Smc,Wj}` | Nine headless game plugins: game definitions, config defaults, and supported game-specific extensions | Core, inherited from the plugin build props |
 | `src/NeoXtractor.Plugin/IdentityV.Ui` | Identity V desktop extension and path-mapping UI | IdentityV, Gui.Abstractions, and the inherited Core reference |
 
 Both hosts use `ReferenceOutputAssembly=false` for build-order
@@ -231,6 +231,14 @@ smallest useful extraction within the current solution.
   checks, compare the output of `info`, `list`, and `extract` against both
   PC and mobile samples. Include a missing shard, an empty manifest, and a
   journal that replaces or deletes a base entry.
+- The LifeAfter plugin recognizes encrypted NXPK v3, individual FPK
+  packages using the NXPK layout, and GPK v2. Keep its Android overseas
+  crypto profile and the on-disk index layouts inside the plugin. Validate
+  GPK block strides separately from used spans and compare each file header
+  to its index record before reading the stored payload. Raw export writes
+  the indexed payload bytes. Decoded export of `script.py314.lc.npk` writes
+  validated NeoX marshal bytes and keeps the recovered source path as
+  metadata. Use the full 64-bit resource ID for output filenames.
 - `Images/`, `Audio/`, and `Video/` own their respective media
   processing and must not depend on viewers.
 - For new cross-module interactions, prefer explicit interfaces and data

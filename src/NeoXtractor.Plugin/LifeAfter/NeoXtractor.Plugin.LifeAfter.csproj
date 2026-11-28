@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NeoXtractor.Plugin.LifeAfter</RootNamespace>
+  </PropertyGroup>
+</Project>

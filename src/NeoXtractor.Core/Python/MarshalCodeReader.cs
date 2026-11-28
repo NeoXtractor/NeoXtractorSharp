@@ -52,18 +52,40 @@ public static class MarshalCodeReader
         return candidate;
     }
 
+    /// <summary>Read a complete modern code object with caller-provided type tags.</summary>
+    public static string? ReadExactModernFilename(byte[] data, Func<char, char> mapTag)
+    {
+        if (data.Length < 2 || mapTag((char)(data[0] & 0x7F)) != 'c')
+        {
+            return null;
+        }
+
+        try
+        {
+            var reader = new Reader(data, Layout.Py311, mapTag);
+            return reader.ReadObject() is MarshalCodeObject { Filename: { Length: > 0 } filename }
+                && reader.Position == data.Length ? filename : null;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException)
+        {
+            return null;
+        }
+    }
+
     private sealed class Reader
     {
         private readonly byte[] _data;
         private readonly Layout _layout;
+        private readonly Func<char, char>? _mapTag;
         private readonly List<byte[]> _interned = [];
         private readonly List<object?> _refs = [];
         private int _position;
 
-        public Reader(byte[] data, Layout layout)
+        public Reader(byte[] data, Layout layout, Func<char, char>? mapTag = null)
         {
             _data = data;
             _layout = layout;
+            _mapTag = mapTag;
         }
 
         public int Position => _position;
@@ -77,6 +99,7 @@ public static class MarshalCodeReader
             var typeByte = ReadByte();
             var hasRef = (typeByte & 0x80) != 0;
             var type = (char)(typeByte & 0x7F);
+            type = _mapTag?.Invoke(type) ?? type;
             switch (type)
             {
                 case '0': // TYPE_NULL, dict terminator
@@ -216,6 +239,16 @@ public static class MarshalCodeReader
                         items.Add(ReadObject(depth + 1));
                     }
                     return items;
+                }
+                case ':': // Slice, added in Python 3.14.
+                {
+                    var parts = new object?[3];
+                    Track(hasRef, parts);
+                    for (var i = 0; i < parts.Length; i++)
+                    {
+                        parts[i] = ReadObject(depth + 1);
+                    }
+                    return parts;
                 }
                 case 'c':
                 {
