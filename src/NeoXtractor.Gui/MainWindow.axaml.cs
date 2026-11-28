@@ -16,6 +16,7 @@ using NeoXtractor.Gui.Archives;
 using NeoXtractor.Gui.Plugins;
 using NeoXtractor.Gui.Filter;
 using NeoXtractor.Gui.Models;
+using NeoXtractor.Gui.Services;
 using NeoXtractor.Gui.Settings;
 using NeoXtractor.Gui.Theme;
 using NeoXtractor.Gui.Utils;
@@ -41,12 +42,9 @@ public partial class MainWindow : Window
     private readonly SettingsManager _settings = null!;
     private readonly ConfigManager _configManager = null!;
     private readonly ThemeManager _theme = null!;
-    private readonly List<EntryRow> _filteredRows = [];
-    private readonly ArchiveEntryTree _entryTree = new();
+    private readonly ArchiveEntryList _entries = new();
+    private readonly ViewerWindows _viewerWindows = new();
     private bool _updatingTree;
-    private readonly List<EntryRow> _allRows = [];
-    private readonly ArchiveEntryFilter _filter = new();
-    private readonly Dictionary<Type, ViewerTabWindow> _viewerWindows = [];
     private ArchiveSession? _session;
     private Task _archiveOperation = Task.CompletedTask;
     private Task _archiveUnloadTask = Task.CompletedTask;
@@ -55,7 +53,7 @@ public partial class MainWindow : Window
 
     private IArchiveReader? CurrentArchive => _session?.Reader;
     private bool IsArchiveBusy =>
-        _closingRequested || _closeApproved || _loading || _exporting ||
+        _closingRequested || _closeApproved || _loading || _exportProgress.IsActive ||
         !_archiveOperation.IsCompleted || !_archiveUnloadTask.IsCompleted;
 
     private GameConfig? _config;
@@ -64,9 +62,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _loadCancellation;
     private bool _listLocked;
     private bool _suppressConfigChange;
-    private bool _exporting;
-    private string _exportTitle = string.Empty;
-    private int _exportGeneration;
+    private readonly ArchiveExportProgress _exportProgress;
     private EntryRow? _currentRow;
     private CancellationTokenSource? _previewLoadCancellation;
     private HashSet<ArchiveEntry> _bipedHeadEntries = new(ReferenceEqualityComparer.Instance);
@@ -74,6 +70,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _exportProgress = new ArchiveExportProgress(ExportProgressPanel, ExportProgressBar, ExportProgressText);
     }
 
     public MainWindow(SettingsManager settings, ConfigManager configManager, ThemeManager theme)
@@ -100,35 +97,35 @@ public partial class MainWindow : Window
         ActiveConfigComboBox.SelectionChanged += OnConfigChanged;
         NameFilterTextBox.TextChanged += (_, _) =>
         {
-            _filter.FilterString = NameFilterTextBox.Text ?? string.Empty;
+            _entries.Filter.FilterString = NameFilterTextBox.Text ?? string.Empty;
             RefreshVisibleRows();
         };
         BinaryFilterCheckBox.IsCheckedChanged += (_, _) =>
         {
-            _filter.IncludeBinary = BinaryFilterCheckBox.IsChecked == true;
+            _entries.Filter.IncludeBinary = BinaryFilterCheckBox.IsChecked == true;
             RefreshVisibleRows();
         };
         TextFilterCheckBox.IsCheckedChanged += (_, _) =>
         {
-            _filter.IncludeText = TextFilterCheckBox.IsChecked == true;
+            _entries.Filter.IncludeText = TextFilterCheckBox.IsChecked == true;
             RefreshVisibleRows();
         };
         SlotFilterCheckBox.IsCheckedChanged += (_, _) =>
         {
-            _filter.IncludeSlot = SlotFilterCheckBox.IsChecked == true;
+            _entries.Filter.IncludeSlot = SlotFilterCheckBox.IsChecked == true;
             RefreshVisibleRows();
         };
         CategoryFilterComboBox.SelectionChanged += (_, _) =>
         {
-            _filter.FilterType = CategoryFilterComboBox.SelectedIndex <= 0
+            _entries.Filter.FilterType = CategoryFilterComboBox.SelectedIndex <= 0
                 ? null
                 : CategoryFilterComboBox.SelectedItem as string;
-            BipedHeadCheckBox.IsVisible = _filter.FilterType == ArchiveEntryCategories.Mesh;
+            BipedHeadCheckBox.IsVisible = _entries.Filter.FilterType == ArchiveEntryCategories.Mesh;
             RefreshVisibleRows();
         };
         BipedHeadCheckBox.IsCheckedChanged += (_, _) =>
         {
-            _filter.MeshBipedHead = BipedHeadCheckBox.IsChecked == true;
+            _entries.Filter.MeshBipedHead = BipedHeadCheckBox.IsChecked == true;
             RefreshVisibleRows();
         };
 
@@ -177,7 +174,7 @@ public partial class MainWindow : Window
                 Log.Error($"Path mapping failed: {exception.Message}");
                 if (!_closingRequested)
                 {
-                    await ShowMessageAsync("ID5 Path Mapping", exception.Message, okOnly: true);
+                    await WindowDialogs.ShowMessageAsync(this, "ID5 Path Mapping", exception.Message, okOnly: true);
                 }
             }
             if (!_closingRequested)
@@ -260,7 +257,7 @@ public partial class MainWindow : Window
 
         if (CurrentArchive is not null)
         {
-            var confirmed = await ShowMessageAsync(
+            var confirmed = await WindowDialogs.ShowMessageAsync(this,
                 "NPK File loaded",
                 "Changing the config will unload the NPK file.\nAre you sure you want to continue?",
                 okOnly: false);
@@ -293,7 +290,7 @@ public partial class MainWindow : Window
 
         if (_config is null)
         {
-            await ShowMessageAsync("No Config Selected",
+            await WindowDialogs.ShowMessageAsync(this, "No Config Selected",
                 "Please select a config before opening a file.", okOnly: true);
             return;
         }
@@ -377,7 +374,7 @@ public partial class MainWindow : Window
         {
             if (!_closingRequested)
             {
-                await ShowMessageAsync("Cannot open audio bank", exception.Message, okOnly: true);
+                await WindowDialogs.ShowMessageAsync(this, "Cannot open audio bank", exception.Message, okOnly: true);
             }
         }
     }
@@ -415,11 +412,7 @@ public partial class MainWindow : Window
             cancellation.Token.ThrowIfCancellationRequested();
             Preview.SetArchive(reader, gameId);
 
-            _allRows.Clear();
-            for (var i = 0; i < reader.FileCount; i++)
-            {
-                _allRows.Add(CreateEntryRow(reader, i));
-            }
+            _entries.SetEntries(reader, _config);
             RefreshVisibleRows();
 
             LoadingProgressBar.IsIndeterminate = false;
@@ -440,7 +433,7 @@ public partial class MainWindow : Window
                 cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
 
-            for (var i = 0; i < _allRows.Count; i++)
+            for (var i = 0; i < _entries.Rows.Count; i++)
             {
                 UpdateRowAfterLoad(i);
             }
@@ -480,7 +473,7 @@ public partial class MainWindow : Window
             await UnloadNpkAsync();
             if (!_closingRequested)
             {
-                await ShowMessageAsync("Error", exception.Message, okOnly: true);
+                await WindowDialogs.ShowMessageAsync(this, "Error", exception.Message, okOnly: true);
             }
         }
         finally
@@ -506,31 +499,9 @@ public partial class MainWindow : Window
 
     private void UpdateRowAfterLoad(int index)
     {
-        if (index < 0 || index >= _allRows.Count || CurrentArchive is not { } reader)
+        if (CurrentArchive is { } archive)
         {
-            return;
-        }
-        var row = _allRows[index];
-        var entry = reader.FindEntryById(index);
-        if (entry is null)
-        {
-            return;
-        }
-        row.Entry = entry;
-        row.IsLoaded = true;
-        row.State = entry.State;
-        row.IsError = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Error);
-        row.IsEncrypted = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted);
-        var info = reader.GetEntryInfo(index);
-        row.IndexedName = info.Filename;
-        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, info, entry);
-        if (_wwiseIndex is not null)
-        {
-            var label = _wwiseIndex.LabelForMd5(info.IndexHash);
-            if (!string.IsNullOrEmpty(label))
-            {
-                row.DisplayName = label;
-            }
+            _entries.ApplyCachedEntry(index, archive, _config, _wwiseIndex);
         }
     }
 
@@ -551,7 +522,7 @@ public partial class MainWindow : Window
     private async Task<ArchiveEntry?> EnsureRowDataAsync(EntryRow? row, CancellationToken cancellationToken = default)
     {
         var session = _session;
-        if (row?.Entry is null || session is null || IsArchiveBusy || !IsCurrentRow(row) ||
+        if (row?.Entry is null || session is null || IsArchiveBusy || !_entries.Contains(row) ||
             cancellationToken.IsCancellationRequested)
         {
             return null;
@@ -567,7 +538,7 @@ public partial class MainWindow : Window
                 var decoded = reader.DecodeEntry(row.Row);
                 return (decoded, ArchiveEntryFilter.ContainsBipedHead(decoded.Data));
             }, cancellationToken);
-            if (!ReferenceEquals(_session, session) || IsArchiveBusy || !IsCurrentRow(row) ||
+            if (!ReferenceEquals(_session, session) || IsArchiveBusy || !_entries.Contains(row) ||
                 cancellationToken.IsCancellationRequested)
             {
                 return null;
@@ -592,9 +563,6 @@ public partial class MainWindow : Window
             return null;
         }
     }
-
-    private bool IsCurrentRow(EntryRow row) =>
-        row.Row >= 0 && row.Row < _allRows.Count && ReferenceEquals(_allRows[row.Row], row);
 
     private void ApplyReloadedEntry(EntryRow row, ArchiveEntry entry, bool hasBipedHead)
     {
@@ -627,32 +595,12 @@ public partial class MainWindow : Window
     /// </summary>
     private void RebuildRows()
     {
-        _allRows.Clear();
-        if (CurrentArchive is null)
-        {
-            RefreshVisibleRows();
-            return;
-        }
-        for (var i = 0; i < CurrentArchive.FileCount; i++)
-        {
-            _allRows.Add(CreateEntryRow(CurrentArchive, i));
-        }
-        foreach (var row in _allRows)
+        _entries.SetEntries(CurrentArchive, _config);
+        foreach (var row in _entries.Rows)
         {
             UpdateRowAfterLoad(row.Row);
         }
         RefreshVisibleRows();
-    }
-
-    private EntryRow CreateEntryRow(IArchiveReader reader, int index)
-    {
-        var info = reader.GetEntryInfo(index);
-        return new EntryRow
-        {
-            Row = index,
-            IndexedName = info.Filename,
-            DisplayName = NpkUtil.GetFilenameInConfig(_config, info),
-        };
     }
 
     private static bool IsWwiseArchive(string? path) =>
@@ -663,18 +611,7 @@ public partial class MainWindow : Window
 
     private void RefreshVisibleRows()
     {
-        _filteredRows.Clear();
-        foreach (var row in _allRows)
-        {
-            var hasBipedHead = _filter.RequiresBipedHead && row.Entry is { } entry && _bipedHeadEntries.Contains(entry);
-            row.IsVisible = _filter.IsVisible(row, hasBipedHead);
-            if (row.IsVisible)
-            {
-                _filteredRows.Add(row);
-            }
-        }
-
-        _entryTree.Rebuild(_filteredRows, _filter.FilterString);
+        _entries.Refresh(_bipedHeadEntries);
         UpdateTreeProjection();
     }
 
@@ -682,7 +619,7 @@ public partial class MainWindow : Window
     {
         var previousPrimary = NpkFileListBox.SelectedItem;
         var selected = NpkFileListBox.SelectedItems?.Cast<object>().ToArray() ?? [];
-        var rows = _entryTree.VisibleItems();
+        var rows = _entries.VisibleItems();
         var visible = new HashSet<object>(rows);
         _updatingTree = true;
         try
@@ -691,7 +628,7 @@ public partial class MainWindow : Window
             NpkFileListBox.SelectedItems!.Clear();
             foreach (var item in selected)
             {
-                var current = item is ArchiveDirectoryRow folder ? _entryTree.FindDirectory(folder.Path) : item;
+                var current = _entries.RemapSelection(item);
                 if (current is not null && visible.Contains(current))
                 {
                     NpkFileListBox.SelectedItems.Add(current);
@@ -757,7 +694,7 @@ public partial class MainWindow : Window
 
     private void SetFolderExpanded(ArchiveDirectoryRow folder, bool expanded)
     {
-        if (!_listLocked && !IsArchiveBusy && _entryTree.SetExpanded(folder, expanded))
+        if (!_listLocked && !IsArchiveBusy && _entries.SetExpanded(folder, expanded))
         {
             UpdateTreeProjection(folder);
         }
@@ -868,7 +805,7 @@ public partial class MainWindow : Window
     private void ShowContextMenu()
     {
         var selection = NpkFileListBox.SelectedItems?.Cast<object>().ToArray() ?? [];
-        var rows = _entryTree.SelectedFiles(selection);
+        var rows = _entries.SelectedFiles(selection);
         if (rows.Count == 0)
         {
             return;
@@ -927,10 +864,7 @@ public partial class MainWindow : Window
                             await OpenEntryWithAsync(entry, viewerType, activate: false);
                         }
                     }
-                    if (_viewerWindows.TryGetValue(viewerType, out var window))
-                    {
-                        window.Activate();
-                    }
+                    _viewerWindows.Activate(viewerType);
                 };
                 menu.Items.Add(item);
             }
@@ -959,35 +893,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OpenEntryWithAsync(ArchiveEntry entry, Type viewerType, bool activate = true)
-    {
-        if (!_viewerWindows.TryGetValue(viewerType, out var window))
-        {
-            window = new ViewerTabWindow(
-                () => Activator.CreateInstance(viewerType) as ViewerBase
-                      ?? throw new InvalidOperationException($"Cannot create viewer {viewerType.Name}"),
-                ViewerTitle(viewerType));
-
-            // A closed window cannot be shown again, so drop the cached instance
-            // as soon as it closes and create a fresh one on the next open.
-            var created = window;
-            created.Closed += (_, _) =>
-            {
-                if (_viewerWindows.TryGetValue(viewerType, out var cached) &&
-                    ReferenceEquals(cached, created))
-                {
-                    _viewerWindows.Remove(viewerType);
-                }
-            };
-            _viewerWindows[viewerType] = created;
-        }
-        window.Show();
-        if (activate)
-        {
-            window.Activate();
-        }
-        await window.OpenAsync(entry, CurrentArchive, _session?.GameId);
-    }
+    private Task OpenEntryWithAsync(ArchiveEntry entry, Type viewerType, bool activate = true) =>
+        _viewerWindows.OpenAsync(entry, viewerType, ViewerTitle(viewerType), CurrentArchive, _session?.GameId, activate);
 
     private string ViewerTitle(Type viewerType) =>
         Preview.Viewers.FirstOrDefault(viewer => viewer.GetType() == viewerType)?.ViewerName
@@ -995,13 +902,13 @@ public partial class MainWindow : Window
 
     private async Task RenameAsync(EntryRow row)
     {
-        if (row.Entry is null || IsArchiveBusy || !IsCurrentRow(row))
+        if (row.Entry is null || IsArchiveBusy || !_entries.Contains(row))
         {
             return;
         }
 
-        var name = await PromptAsync("Rename", "New file name:", row.Entry.Filename);
-        if (string.IsNullOrWhiteSpace(name) || IsArchiveBusy || !IsCurrentRow(row))
+        var name = await WindowDialogs.PromptAsync(this, "Rename", "New file name:", row.Entry.Filename);
+        if (string.IsNullOrWhiteSpace(name) || IsArchiveBusy || !_entries.Contains(row))
         {
             return;
         }
@@ -1012,7 +919,7 @@ public partial class MainWindow : Window
 
     private async Task ExtractAllAsync(bool visibleOnly)
     {
-        var rows = (visibleOnly ? _filteredRows : _allRows).ToList();
+        var rows = (visibleOnly ? _entries.Matches : _entries.Rows).ToList();
         await ExtractRowsAsync(rows, decoded: true);
     }
 
@@ -1045,7 +952,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var items = rows.Where(IsCurrentRow).Select(row => new ArchiveExportItem(row.Row, row.Entry)).ToArray();
+        var items = rows.Where(_entries.Contains).Select(row => new ArchiveExportItem(row.Row, row.Entry)).ToArray();
         var root = folders[0].Path.LocalPath;
         await (_archiveOperation = RunExportAsync(session, items, root, options, title));
         if (!_closingRequested)
@@ -1077,78 +984,32 @@ public partial class MainWindow : Window
         if (failures.Count > 0 && !_closingRequested)
         {
             var details = string.Join("\n", failures.Take(3));
-            await ShowMessageAsync("Export failed",
+            await WindowDialogs.ShowMessageAsync(this, "Export failed",
                 $"{failures.Count} file(s) could not be exported.\n{details}", okOnly: true);
         }
     }
 
-    /// <summary>
-    /// Shows the inline progress bar for an export run, mirroring the Python
-    /// viewer's `_begin_progress` helper (npk_file_list.py) that reuses the
-    /// same bar as archive loading.
-    /// </summary>
     private IProgress<int> BeginExport(string title, int total)
     {
-        _exporting = true;
+        var progress = _exportProgress.Begin(title, total);
         OpenFileMenuItem.IsEnabled = false;
         ActiveConfigComboBox.IsEnabled = false;
         UnloadNpkMenuItem.IsEnabled = false;
-        _exportTitle = title;
-        ExportProgressText.Text = $"{title} 0/{total}";
-        ExportProgressBar.Maximum = Math.Max(1, total);
-        ExportProgressBar.Value = 0;
-        ExportProgressPanel.IsVisible = true;
         ExtractAllButton.IsEnabled = false;
         ExtractFilteredButton.IsEnabled = false;
         SetListLocked(true);
-        var generation = ++_exportGeneration;
-        return new ExportProgress(total, (value, count) => ApplyExportProgress(generation, value, count));
-    }
-
-    private void ApplyExportProgress(int generation, int value, int total)
-    {
-        if (!_exporting || generation != _exportGeneration)
-        {
-            return;
-        }
-        ExportProgressBar.Value = value;
-        ExportProgressText.Text = $"{_exportTitle} {value}/{total}";
+        return progress;
     }
 
     private void EndExport()
     {
-        _exporting = false;
+        _exportProgress.End();
         OpenFileMenuItem.IsEnabled = true;
         ActiveConfigComboBox.IsEnabled = true;
         UnloadNpkMenuItem.IsEnabled = _session is not null;
-        ExportProgressPanel.IsVisible = false;
-        ExportProgressBar.Value = 0;
-        ExportProgressText.Text = string.Empty;
         ExtractAllButton.IsEnabled = true;
         ExtractFilteredButton.IsEnabled = true;
         SetListLocked(false);
-    }
-
-    /// <summary>
-    /// Reports export progress from the writing loop without flooding the
-    /// dispatcher: updates are throttled to one per 50 ms, and the final value
-    /// always goes through so the bar reaches 100%.
-    /// </summary>
-    private sealed class ExportProgress(int total, Action<int, int> apply) : IProgress<int>
-    {
-        private readonly int _total = Math.Max(1, total);
-        private long _lastTick;
-
-        public void Report(int value)
-        {
-            var now = Environment.TickCount64;
-            if (value < _total && now - _lastTick < 50)
-            {
-                return;
-            }
-            _lastTick = now;
-            Dispatcher.UIThread.Post(() => apply(value, _total), DispatcherPriority.Normal);
-        }
     }
 
     private void SetListLocked(bool locked)
@@ -1183,17 +1044,11 @@ public partial class MainWindow : Window
         _previewLoadCancellation?.Cancel();
         _bipedHeadEntries.Clear();
 
-        foreach (var window in _viewerWindows.Values.ToList())
-        {
-            window.Close();
-        }
-        _viewerWindows.Clear();
+        _viewerWindows.CloseAll();
 
         Preview.Clear();
         Preview.SetArchive(null, null);
-        _entryTree.Reset();
-        _filteredRows.Clear();
-        _allRows.Clear();
+        _entries.Reset();
         NpkFileListBox.ItemsSource = Array.Empty<object>();
         _currentRow = null;
         _wwiseIndex = null;
@@ -1235,8 +1090,8 @@ public partial class MainWindow : Window
         {
             // Let the canceled Closing event finish before issuing the final Close.
             await Task.Yield();
-            if (_viewerWindows.Values.Any(window => window.IsVisible) &&
-                !await ShowMessageAsync("Close Viewers",
+            if (_viewerWindows.HasVisibleWindows &&
+                !await WindowDialogs.ShowMessageAsync(this, "Close Viewers",
                     "There are still viewer windows open.\nAre you sure you want to quit?", okOnly: false))
             {
                 return;
@@ -1258,7 +1113,7 @@ public partial class MainWindow : Window
             _closingRequested = false;
             if (!_closeApproved)
             {
-                SetListLocked(_loading || _exporting);
+                SetListLocked(_loading || _exportProgress.IsActive);
             }
         }
     }
@@ -1302,7 +1157,7 @@ public partial class MainWindow : Window
     {
         if (_config?.WwiseEventMap != true)
         {
-            await ShowMessageAsync("ID5 Path Mapping",
+            await WindowDialogs.ShowMessageAsync(this, "ID5 Path Mapping",
                 "This feature is only available for Identity V configs "
                 + "(wwise_event_map enabled).", okOnly: true);
             return;
@@ -1312,13 +1167,13 @@ public partial class MainWindow : Window
         // the window only treats wwise.idx as Wwise-scoped.
         if (_session is not { Reader: IPathMappedArchive idxFile } session || string.IsNullOrEmpty(idxFile.IndexPath))
         {
-            await ShowMessageAsync("ID5 Path Mapping",
+            await WindowDialogs.ShowMessageAsync(this, "ID5 Path Mapping",
                 "Open an IDX package first.", okOnly: true);
             return;
         }
         if (GameUiExtensions.Find(_config?.GameId) is not { } ui)
         {
-            await ShowMessageAsync("ID5 Path Mapping",
+            await WindowDialogs.ShowMessageAsync(this, "ID5 Path Mapping",
                 "This game does not provide a path mapping dialog.", okOnly: true);
             return;
         }
@@ -1353,91 +1208,5 @@ public partial class MainWindow : Window
         // Path restoration for non-Wwise packages rewrites the index names in
         // place, so the list must be rebuilt even when no Wwise index exists.
         RebuildRows();
-    }
-
-    private async Task<bool> ShowMessageAsync(string title, string text, bool okOnly)
-    {
-        var window = new Window
-        {
-            Title = title,
-            // Let the dialog shrink to its content; the old fixed 420x160 left a
-            // mostly empty box for one-line messages.
-            SizeToContent = SizeToContent.WidthAndHeight,
-            MinWidth = 320,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = ThemeBrushes.Background,
-        };
-
-        var ok = new Button { Content = "Ok", MinWidth = 72, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true };
-        ok.Click += (_, _) => window.Close(true);
-        cancel.Click += (_, _) => window.Close(false);
-
-        var buttons = new StackPanel
-        {
-            Orientation = Avalonia.Layout.Orientation.Horizontal,
-            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-            Spacing = 8,
-        };
-        buttons.Children.Add(ok);
-        if (!okOnly)
-        {
-            buttons.Children.Add(cancel);
-        }
-
-        window.Content = new StackPanel
-        {
-            Margin = new Thickness(16),
-            Spacing = 12,
-            Children =
-            {
-                new TextBlock
-                {
-                    Text = text,
-                    TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-                    MaxWidth = 460,
-                },
-                buttons,
-            },
-        };
-
-        return await window.ShowDialog<bool>(this);
-    }
-
-    private async Task<string?> PromptAsync(string title, string label, string initial)
-    {
-        var window = new Window
-        {
-            Title = title,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            MinWidth = 320,
-            CanResize = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Background = ThemeBrushes.Background,
-        };
-        var input = new TextBox { Text = initial, MinWidth = 280 };
-        var ok = new Button { Content = "Ok", MinWidth = 72, IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinWidth = 72, IsCancel = true };
-        ok.Click += (_, _) => window.Close(input.Text);
-        cancel.Click += (_, _) => window.Close(null);
-        window.Content = new StackPanel
-        {
-            Margin = new Thickness(16),
-            Spacing = 10,
-            Children =
-            {
-                new TextBlock { Text = label },
-                input,
-                new StackPanel
-                {
-                    Orientation = Avalonia.Layout.Orientation.Horizontal,
-                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
-                    Spacing = 8,
-                    Children = { ok, cancel },
-                },
-            },
-        };
-        return await window.ShowDialog<string?>(this);
     }
 }

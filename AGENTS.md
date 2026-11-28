@@ -135,8 +135,8 @@ bank and event mapping in `Audio/Wwise/Mapping/`.
 
 ### 1.4 Source Observations
 
-- `Program.cs` in CLI owns dispatch and still implements several
-  general commands and self-test orchestration.
+- CLI `Program.cs` owns startup and dispatch. Dedicated command classes
+  handle archives, images, audio, NBS and self-test vectors.
 - [MainWindow.axaml.cs](src/NeoXtractor.Gui/MainWindow.axaml.cs) is the
   active desktop coordinator for archive operations, filters, export,
   selection, viewers, and progress. `App` constructs it at startup.
@@ -1055,10 +1055,11 @@ complete everything at once.
 
 ### P1: Reduce Host Entry-Point Complexity
 
-- Gradually move remaining command implementations out of
-  `CLI/Program.cs` into separate command classes.
-- Gradually extract independently scoped coordination logic from
-  `GUI/MainWindow.axaml.cs` into GUI services.
+- Keep command implementations out of CLI `Program.cs`.
+- Keep archive-session transitions and UI selection in `MainWindow`.
+  `ArchiveEntryList` owns file rows, filtering and folder projection.
+  `ArchiveExportProgress` owns export progress display, and `ViewerWindows`
+  owns detached viewer creation and cleanup.
 - Clarify the responsibilities of Views, ViewModels, and Viewers. Do not
   let GUI code take ownership of low-level format parsing.
 
