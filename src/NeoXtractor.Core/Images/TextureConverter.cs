@@ -225,6 +225,8 @@ public static class TextureConverter
         return glInternalFormat switch
         {
             0x8058 => DecodeFormat("RGBA8", imageData, (int)width, (int)height),
+            0x83F0 => DecodeFormat("BC1", imageData, (int)width, (int)height),
+            0x83F3 => DecodeFormat("BC3", imageData, (int)width, (int)height),
             0x8D64 => DecodeFormat("ETC1", imageData, (int)width, (int)height),
             0x9274 => DecodeFormat("ETC2", imageData, (int)width, (int)height),
             0x9276 => DecodeFormat("ETC2A1", imageData, (int)width, (int)height),
