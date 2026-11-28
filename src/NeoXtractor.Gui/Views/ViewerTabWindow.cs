@@ -4,7 +4,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Npk;
 using NeoXtractor.Gui.Theme;
 using NeoXtractor.Gui.Viewers;
 
@@ -57,7 +56,7 @@ public sealed class ViewerTabWindow : Window
         }
         catch (Exception exception)
         {
-            ShowLoadError(tab, entry, exception);
+            ShowLoadError(tab, viewer, entry, exception);
         }
 
         return viewer;
@@ -81,7 +80,7 @@ public sealed class ViewerTabWindow : Window
         }
         catch (Exception exception)
         {
-            ShowLoadError(tab, entry, exception);
+            ShowLoadError(tab, viewer, entry, exception);
         }
 
         return viewer;
@@ -94,13 +93,17 @@ public sealed class ViewerTabWindow : Window
         if (_tabsByKey.TryGetValue(key, out var existing))
         {
             _tabs.SelectedItem = existing;
-            return ((ViewerBase)existing.Content!, existing, false);
+            if (existing.Content is ViewerBase loaded)
+            {
+                return (loaded, existing, false);
+            }
+
+            var replacement = CreateViewer(archive, gameId);
+            existing.Content = replacement;
+            return (replacement, existing, true);
         }
 
-        var viewer = _factory();
-        viewer.Archive = archive;
-        viewer.GameId = gameId;
-
+        var viewer = CreateViewer(archive, gameId);
         var tab = new TabItem { Content = viewer, Tag = key };
         tab.Header = BuildHeader(entry.Filename, () => CloseTab(tab));
 
@@ -110,9 +113,31 @@ public sealed class ViewerTabWindow : Window
         return (viewer, tab, true);
     }
 
-    private static void ShowLoadError(TabItem tab, ArchiveEntry entry, Exception exception)
+    private ViewerBase CreateViewer(IArchiveReader? archive, string? gameId)
     {
+        var viewer = _factory();
+        viewer.Archive = archive;
+        viewer.GameId = gameId;
+        return viewer;
+    }
+
+    private static void ShowLoadError(TabItem tab, ViewerBase viewer, ArchiveEntry entry, Exception exception)
+    {
+        if (!ReferenceEquals(tab.Content, viewer))
+        {
+            return;
+        }
+
         Log.Error($"Viewer failed to display {entry.Filename}: {exception.Message}");
+        try
+        {
+            viewer.UnloadFile();
+        }
+        catch (Exception cleanupError)
+        {
+            Log.Warning($"Viewer failed to release {entry.Filename}: {cleanupError.Message}");
+        }
+
         tab.Content = new TextBlock
         {
             Text = exception.Message,

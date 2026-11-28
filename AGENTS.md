@@ -86,7 +86,7 @@ directories such as `Common`, `Misc`, or `Helpers2`.
 | `Images/`         | Texture data, block decoding, and image encoding                                   |
 | `Mesh/`           | Shared mesh model, mesh parsing, and format import/export                          |
 | `Cocos/`          | CSB/FlatBuffer parsing, resource parsing, and runtime data                         |
-| `Bindict/`        | Bindict/PYC structure parsing                                                      |
+| `Bindict/`        | Per-payload binary decoding, PYC extraction and canonical JSON                     |
 | `XmlConverter/`   | Conversion between custom binary structures and XML                                |
 | `Video/NewBasis/` | NBS, IVF, MKV, and related processing                                              |
 | `Mapping/`        | Game mapping contracts, VFS path restoration, and hashed archive-path lookup |

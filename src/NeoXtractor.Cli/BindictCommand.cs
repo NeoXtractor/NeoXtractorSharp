@@ -59,7 +59,6 @@ internal static class BindictCommand
             string actual;
             try
             {
-                // A fresh parser per vector: the parser keeps string-pool state.
                 var parser = new BindictParser();
                 if (pyc)
                 {
