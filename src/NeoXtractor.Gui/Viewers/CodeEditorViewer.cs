@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit;
@@ -33,6 +34,8 @@ public sealed class CodeEditorViewer : ViewerBase
             IsReadOnly = true,
             ShowLineNumbers = true,
             WordWrap = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             FontFamily = new FontFamily("Space Mono,Consolas,monospace"),
             FontSize = 12,
             Background = ThemeBrushes.CodeBackground,
@@ -40,6 +43,7 @@ public sealed class CodeEditorViewer : ViewerBase
             LineNumbersForeground = ThemeBrushes.CodeLineNumberText,
             Padding = new Thickness(4),
         };
+        _editor.Classes.Add("code-viewer");
         _editor.TextArea.Caret.PositionChanged += (_, _) => UpdateCursor();
 
         _language = new ComboBox

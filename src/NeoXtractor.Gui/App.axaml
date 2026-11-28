@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:edit="using:AvaloniaEdit"
              x:Class="NeoXtractor.Gui.App">
 
   <Application.Resources>
@@ -184,7 +185,15 @@
 
     <Style Selector="ScrollBar">
       <Setter Property="Background" Value="{DynamicResource SurfaceVariantBrush}" />
+    </Style>
+    <Style Selector="ScrollBar[Orientation=Vertical]">
       <Setter Property="Width" Value="14" />
+    </Style>
+    <Style Selector="ScrollBar[Orientation=Horizontal]">
+      <Setter Property="Height" Value="14" />
+    </Style>
+    <Style Selector="edit|TextEditor.code-viewer /template/ ScrollViewer">
+      <Setter Property="AllowAutoHide" Value="False" />
     </Style>
 
     <Style Selector="TabControl">

@@ -25,6 +25,8 @@ public sealed class ViewerTabWindow : Window
         Title = title;
         Width = 900;
         Height = 700;
+        MinWidth = 240;
+        MinHeight = 200;
         Background = ThemeBrushes.Background;
 
         // App.axaml owns the single-row, horizontally scrollable tab strip for

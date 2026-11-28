@@ -9,7 +9,7 @@
         Width="1000"
         Height="800"
         MinWidth="480"
-        MinHeight="0"
+        MinHeight="420"
         WindowStartupLocation="CenterScreen">
 
   <Window.Styles>
