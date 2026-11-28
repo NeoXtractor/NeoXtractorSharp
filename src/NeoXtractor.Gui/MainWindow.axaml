@@ -8,7 +8,7 @@
         Title="NeoXtractor"
         Width="1000"
         Height="800"
-        MinWidth="0"
+        MinWidth="480"
         MinHeight="0"
         WindowStartupLocation="CenterScreen">
 
@@ -46,12 +46,17 @@
       <MenuItem Header="About" Click="OnAboutClick" />
     </Menu>
 
-    <Grid x:Name="MainContentGrid" ColumnDefinitions="1*,2*" ColumnSpacing="6" Margin="9">
-      <Grid Grid.Column="0" x:Name="LeftPanel" MaxWidth="500" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
-        <StackPanel Orientation="Horizontal" Spacing="6">
+    <Grid x:Name="MainContentGrid" Margin="9">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" MinWidth="270" />
+        <ColumnDefinition Width="8" />
+        <ColumnDefinition Width="2*" MinWidth="180" />
+      </Grid.ColumnDefinitions>
+      <Grid Grid.Column="0" x:Name="LeftPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
           <Label Content="Active Config:" FontWeight="Bold" Width="100" />
-          <ComboBox x:Name="ActiveConfigComboBox" MinWidth="200" />
-        </StackPanel>
+          <ComboBox Grid.Column="1" x:Name="ActiveConfigComboBox" HorizontalAlignment="Stretch" />
+        </Grid>
 
         <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
         <TextBox Grid.Row="2" Text="{CompiledBinding SearchText, Mode=TwoWay}" PlaceholderText="Search by name or path..." />
@@ -66,7 +71,8 @@
                   IsChecked="{CompiledBinding MeshBipedHead, Mode=TwoWay}"
                   IsVisible="{CompiledBinding IsMeshFilterSelected}" />
 
-        <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple">
+        <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.AllowAutoHide="False">
           <ListBox.DataTemplates>
             <DataTemplate DataType="models:ArchiveDirectoryRow" x:DataType="models:ArchiveDirectoryRow">
               <Grid ColumnDefinitions="22,20,*" Margin="{Binding Indent}" MinHeight="22">
@@ -78,8 +84,7 @@
                       Fill="{DynamicResource TextBrush}" Width="14" Height="14"
                       Stretch="Uniform" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="{Binding Name}" ToolTip.Tip="{Binding Path}" Foreground="{DynamicResource TextBrush}"
-                           FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0"
-                           TextTrimming="CharacterEllipsis" />
+                           FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0" />
               </Grid>
             </DataTemplate>
             <DataTemplate DataType="models:EntryRow" x:DataType="models:EntryRow">
@@ -88,7 +93,7 @@
                       Stretch="Uniform" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="{Binding TreeName}" Foreground="{Binding Foreground}"
                            FontSize="12" VerticalAlignment="Center" Margin="4,0,0,0"
-                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DisplayName}" />
+                           ToolTip.Tip="{Binding DisplayName}" />
               </Grid>
             </DataTemplate>
           </ListBox.DataTemplates>
@@ -110,7 +115,11 @@
         </Grid>
       </Grid>
 
-      <views:PreviewPanel Grid.Column="1" x:Name="Preview" />
+      <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                    Background="{DynamicResource BorderBrush}" Focusable="True"
+                    AutomationProperties.Name="Resize archive entries and preview" />
+      <views:PreviewPanel Grid.Column="2" x:Name="Preview" />
     </Grid>
   </DockPanel>
 </Window>
