@@ -89,6 +89,16 @@ public sealed class ArchiveEntry
         set => _extension = value;
     }
 
+    public string? GetLoadError()
+    {
+        if (FormatMetadata.GetValueOrDefault("load_error")?.ToString() is { Length: > 0 } message)
+        {
+            return message;
+        }
+
+        return DataFlags.HasFlag(ArchiveEntryDataFlags.Error) ? "Could not decode the archive entry." : null;
+    }
+
     public byte[] GetExportData(bool decoded = true)
     {
         if (decoded || !HasDecodedView || SourceData is null)

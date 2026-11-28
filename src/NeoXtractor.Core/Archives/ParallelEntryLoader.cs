@@ -51,10 +51,12 @@ public static class ParallelEntryLoader
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(indices);
+        cancellationToken.ThrowIfCancellationRequested();
 
         var pending = new List<int>(indices.Count);
         foreach (var index in indices)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!reader.IsEntryLoaded(index))
             {
                 pending.Add(index);
@@ -63,6 +65,7 @@ public static class ParallelEntryLoader
 
         if (pending.Count == 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return;
         }
 
@@ -74,6 +77,7 @@ public static class ParallelEntryLoader
                 cancellationToken.ThrowIfCancellationRequested();
                 Publish(reader, index, TryDecode(reader, index), retainData, onEntryPublished);
             }
+            cancellationToken.ThrowIfCancellationRequested();
             return;
         }
 

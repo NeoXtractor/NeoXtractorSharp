@@ -84,6 +84,10 @@ internal static class ArchiveCommands
             {
                 // A one-pass export has no consumers of the decoded-entry cache.
                 var entry = npk.DecodeEntry(i);
+                if (entry.GetLoadError() is { } error)
+                {
+                    throw new InvalidDataException(error);
+                }
 
                 var name = ArchiveExportPath.FromEntryName(entry.GetExportFilename(decoded));
                 var target = Path.Combine(outputDir, name);

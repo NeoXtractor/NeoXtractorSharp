@@ -5,7 +5,7 @@ using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Archives;
 
-internal readonly record struct ArchiveExportItem(int Index, ArchiveEntry? Entry);
+internal readonly record struct ArchiveExportItem(int Index, string DisplayName, ArchiveEntry? Entry);
 
 internal readonly record struct ArchiveExportOptions(bool Decoded, string AudioTarget, string VideoTarget)
 {
@@ -28,34 +28,38 @@ internal static class ArchiveExport
             cancellationToken.ThrowIfCancellationRequested();
             progress.Report(i);
 
-            var (index, previous) = items[i];
-            if (previous is null || (options.NbsOnlyTarget is not null &&
-                !previous.Extension.Equals("nbs", StringComparison.OrdinalIgnoreCase)))
-            {
-                continue;
-            }
-
-            var filename = previous.Filename;
+            var (index, displayName, previous) = items[i];
+            var filename = displayName;
             try
             {
-                var entry = previous;
-                if (previous.DataReleased)
+                var previousError = previous?.GetLoadError();
+                ArchiveEntry entry;
+                if (previous is { DataReleased: false } && previousError is null)
+                {
+                    entry = previous;
+                }
+                else
                 {
                     entry = reader.DecodeEntry(index);
-                    if (!previous.FormatMetadata.ContainsKey("load_error") && !string.IsNullOrEmpty(filename))
+                    if (previousError is null && previous?.Filename is { Length: > 0 } cachedName)
                     {
-                        entry.Filename = filename;
+                        entry.Filename = cachedName;
                     }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
 
-                filename = entry.Filename;
-                if (entry.FormatMetadata.TryGetValue("load_error", out var error))
+                if (entry.GetLoadError() is { } error)
                 {
                     failures.Add($"{filename}: {error}");
                     continue;
                 }
+                if (options.NbsOnlyTarget is not null &&
+                    !entry.Extension.Equals("nbs", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
-                WriteEntry(destination, index, entry, options, cancellationToken);
+                WriteEntry(destination, index, entry, options, failures, cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -64,12 +68,14 @@ internal static class ArchiveExport
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         progress.Report(items.Count);
         return failures;
     }
 
     private static void WriteEntry(
-        string root, int index, ArchiveEntry entry, ArchiveExportOptions options, CancellationToken cancellationToken)
+        string root, int index, ArchiveEntry entry, ArchiveExportOptions options,
+        List<string> failures, CancellationToken cancellationToken)
     {
         var relative = ArchiveExportPath.FromEntryName(entry.GetExportFilename(options.Decoded), $"unknown_file_{index}");
         var output = Path.Combine(root, relative);
@@ -103,8 +109,19 @@ internal static class ArchiveExport
                 for (var trackIndex = 0; trackIndex < bank.Tracks.Count; trackIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var clip = bank.ReadTrack(trackIndex).ConvertTo(options.AudioTarget);
-                    WriteFile(Path.Combine(folder, $"{bank.Tracks[trackIndex].FileStem}.{clip.Extension}"), clip.Data);
+                    var track = bank.Tracks[trackIndex];
+                    try
+                    {
+                        var clip = bank.ReadTrack(trackIndex).ConvertTo(options.AudioTarget);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        WriteFile(Path.Combine(folder, $"{track.FileStem}.{clip.Extension}"), clip.Data);
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        var failure = $"{entry.Filename} ({track.Name}): {exception.Message}";
+                        Log.Warning($"Export failed for {failure}");
+                        failures.Add(failure);
+                    }
                 }
 
                 return;

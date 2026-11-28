@@ -830,7 +830,7 @@ public partial class MainWindow : Window
             menu.Items.Add(audio);
         }
 
-        if (rows.Any(row => row.DisplayName.ToLowerInvariant().EndsWith(".nbs")))
+        if (rows.Any(IsNbsRow))
         {
             var video = new MenuItem { Header = "Extract Video" };
             video.Click += async (_, _) => await ExtractNbsAsync(rows, "mkv");
@@ -944,8 +944,14 @@ public partial class MainWindow : Window
     }
 
     private Task ExtractNbsAsync(List<EntryRow> rows, string kind) =>
-        ExportWithPickerAsync(rows, new ArchiveExportOptions(true, "origin", "origin") { NbsOnlyTarget = kind },
+        ExportWithPickerAsync(rows.Where(IsNbsRow).ToList(),
+            new ArchiveExportOptions(true, "origin", "origin") { NbsOnlyTarget = kind },
             "Exporting video…");
+
+    private static bool IsNbsRow(EntryRow row) =>
+        string.Equals(row.Entry?.Extension, "nbs", StringComparison.OrdinalIgnoreCase) ||
+        row.DisplayName.EndsWith(".nbs", StringComparison.OrdinalIgnoreCase) ||
+        row.IndexedName.EndsWith(".nbs", StringComparison.OrdinalIgnoreCase);
 
     private async Task ExportWithPickerAsync(List<EntryRow> rows, ArchiveExportOptions options, string title)
     {
@@ -961,7 +967,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var items = rows.Where(_entries.Contains).Select(row => new ArchiveExportItem(row.Row, row.Entry)).ToArray();
+        var items = rows.Where(_entries.Contains)
+            .Select(row => new ArchiveExportItem(row.Row, row.DisplayName, row.Entry)).ToArray();
         var root = folders[0].Path.LocalPath;
         await (_archiveOperation = RunExportAsync(session, items, root, options, title));
         if (!_closingRequested)
@@ -994,7 +1001,7 @@ public partial class MainWindow : Window
         {
             var details = string.Join("\n", failures.Take(3));
             await WindowDialogs.ShowMessageAsync(this, "Export failed",
-                $"{failures.Count} file(s) could not be exported.\n{details}", okOnly: true);
+                $"{failures.Count} file(s) or audio track(s) could not be exported.\n{details}", okOnly: true);
         }
     }
 
