@@ -8,7 +8,7 @@ namespace NeoXtractor.Plugin.LifeAfter;
 public sealed class LifeAfterPlugin : GamePlugin
 {
     public override string GameId => "lifeafter";
-    public override string DisplayName => "LifeAfter (明日之后)";
+    public override string DisplayName => "LifeAfter";
 
     public override GameConfig CreateConfig() => new() { GameId = GameId, Name = DisplayName };
 
