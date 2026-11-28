@@ -10,9 +10,6 @@ namespace NeoXtractor.Gui.Models;
 /// <summary>One archive file row and its preview state.</summary>
 public sealed class EntryRow : INotifyPropertyChanged
 {
-    public static readonly IBrush ErrorBackground = new SolidColorBrush(Color.Parse("#ff0000"));
-    public static readonly IBrush PrimaryBackground = new SolidColorBrush(Color.Parse("#008000"));
-    public static readonly IBrush SecondaryBackground = new SolidColorBrush(Color.Parse("#808000"));
     public static readonly IBrush ErrorForeground = new SolidColorBrush(Color.Parse("#ff0000"));
 
     public static readonly Geometry LoadingIcon =
@@ -28,7 +25,6 @@ public sealed class EntryRow : INotifyPropertyChanged
     private Thickness _treeIndent;
     private string _displayName = string.Empty;
     private bool _isVisible = true;
-    private ArchiveEntryState _state;
     private bool _isLoaded;
     private bool _isError;
     private bool _isEncrypted;
@@ -59,18 +55,6 @@ public sealed class EntryRow : INotifyPropertyChanged
     {
         get => _isVisible;
         set => SetField(ref _isVisible, value);
-    }
-
-    public ArchiveEntryState State
-    {
-        get => _state;
-        set
-        {
-            if (SetField(ref _state, value))
-            {
-                Raise(nameof(Background));
-            }
-        }
     }
 
     public bool IsLoaded
@@ -139,29 +123,6 @@ public sealed class EntryRow : INotifyPropertyChanged
         catch (FormatException)
         {
             return Brushes.Black;
-        }
-    }
-
-    public IBrush Background => !IsLoaded
-        ? Brushes.Transparent
-        : State switch
-        {
-            ArchiveEntryState.Unloaded => ErrorBackground,
-            ArchiveEntryState.PrimaryLoad => PrimaryBackground,
-            ArchiveEntryState.SecondaryLoad => SecondaryBackground,
-            _ => BackgroundFromTheme(),
-        };
-
-    private static IBrush BackgroundFromTheme()
-    {
-        var hex = ThemeManager.Instance?.GetColor("palette.background") ?? "#ffffff";
-        try
-        {
-            return new SolidColorBrush(Color.Parse(hex));
-        }
-        catch (FormatException)
-        {
-            return Brushes.White;
         }
     }
 

@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private IWwiseMapping? _wwiseIndex;
     private bool _loading;
     private CancellationTokenSource? _loadCancellation;
+    private CancellationTokenSource? _exportCancellation;
     private bool _listLocked;
     private bool _suppressConfigChange;
     private readonly ArchiveExportProgress _exportProgress;
@@ -84,9 +85,31 @@ public partial class MainWindow : Window
         NpkFileListBox.KeyDown += OnListKeyDown;
         NpkFileListBox.AddHandler(PointerPressedEvent, OnListPointerPressed, RoutingStrategies.Tunnel);
 
-        CancelButton.Click += (_, _) => _loadCancellation?.Cancel();
+        CancelButton.Click += (_, _) =>
+        {
+            if (_loadCancellation is { } cancellation)
+            {
+                CancelButton.IsEnabled = false;
+                LoadProgressText.Text = "Cancelling…";
+                cancellation.Cancel();
+            }
+            else if (_exportCancellation is { } exportCancellation)
+            {
+                CancelButton.IsEnabled = false;
+                _exportProgress.ShowCancelling();
+                exportCancellation.Cancel();
+            }
+        };
         ExtractAllButton.Click += async (_, _) => await ExtractAllAsync(false);
         ExtractFilteredButton.Click += async (_, _) => await ExtractAllAsync(true);
+        Preview.ExportRequested += async () =>
+        {
+            if (_currentRow is { } row && ReferenceEquals(NpkFileListBox.SelectedItem, row))
+            {
+                await ExtractRowsAsync([row], decoded: true);
+            }
+        };
+        Preview.OpenViewerRequested += async viewerType => await OpenCurrentEntryInViewerAsync(viewerType);
         Closing += OnClosing;
     }
 
@@ -336,12 +359,16 @@ public partial class MainWindow : Window
         _loading = true;
         await UnloadNpkAsync();
         Title = $"NeoXtractor - {Path.GetFileName(path)}";
-        OpenFileMenuItem.IsEnabled = false;
-        ActiveConfigComboBox.IsEnabled = false;
+        ArchiveNameText.Text = Path.GetFileName(path);
+        ToolTip.SetTip(ArchiveNameText, path);
+        SetArchiveControlsEnabled(false);
         SetListLocked(true);
-        LoadingProgressBar.IsVisible = true;
+        LoadProgressText.Text = "Opening archive…";
         LoadingProgressBar.IsIndeterminate = true;
         LoadingProgressBar.Value = 0;
+        LoadProgressPanel.IsVisible = true;
+        EntryCountText.IsVisible = false;
+        CancelButton.IsEnabled = true;
         CancelButton.IsVisible = true;
 
         try
@@ -368,6 +395,7 @@ public partial class MainWindow : Window
             LoadingProgressBar.IsIndeterminate = false;
             LoadingProgressBar.Maximum = Math.Max(1, reader.FileCount);
             var total = reader.FileCount;
+            LoadProgressText.Text = $"Scanning entries · 0 / {total:N0}";
             _bipedHeadEntries = await Task.Run(
                 () => ArchiveScan.LoadEntries(reader, cancellation.Token, done =>
                 {
@@ -377,6 +405,7 @@ public partial class MainWindow : Window
                             !cancellation.IsCancellationRequested)
                         {
                             LoadingProgressBar.Value = done;
+                            LoadProgressText.Text = $"Scanning entries · {done:N0} / {total:N0}";
                         }
                     });
                 }),
@@ -395,6 +424,7 @@ public partial class MainWindow : Window
             // (parity with main_window.py `_loading_complete`).
             if (wwise && IsWwiseArchive(path) && reader is IPathMappedArchive idxFile)
             {
+                LoadProgressText.Text = "Restoring audio paths…";
                 var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
                 _wwiseIndex = await Task.Run(
                     () => ArchiveScan.LoadWwiseMapping(idxFile, path, dedupeMedia, cancellation.Token),
@@ -430,10 +460,10 @@ public partial class MainWindow : Window
         {
             _loadCancellation = null;
             _loading = false;
-            LoadingProgressBar.IsVisible = false;
+            LoadProgressPanel.IsVisible = false;
             CancelButton.IsVisible = false;
-            OpenFileMenuItem.IsEnabled = true;
-            ActiveConfigComboBox.IsEnabled = true;
+            EntryCountText.IsVisible = true;
+            SetArchiveControlsEnabled(true);
             SetListLocked(false);
             if (cancellation.IsCancellationRequested)
             {
@@ -603,6 +633,7 @@ public partial class MainWindow : Window
         {
             ClearSelectedPreview();
         }
+        UpdateEntryCount();
 
         var scrollTarget = (object?)anchor ?? NpkFileListBox.SelectedItem;
         if (scrollTarget is null && rows.Count > 0)
@@ -617,9 +648,8 @@ public partial class MainWindow : Window
 
     private void ClearSelectedPreview()
     {
-        if (_currentRow is { } current)
+        if (_currentRow is not null)
         {
-            current.State = ArchiveEntryState.Cached;
             _currentRow = null;
             Preview.Clear();
         }
@@ -657,6 +687,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        UpdateEntryCount();
         _previewLoadCancellation?.Cancel();
         if (_listLocked || IsArchiveBusy)
         {
@@ -670,22 +701,22 @@ public partial class MainWindow : Window
 
         using var cancellation = new CancellationTokenSource();
         _previewLoadCancellation = cancellation;
+        _currentRow = row;
+        Preview.ShowPendingEntry(row.DisplayName);
         try
         {
             var entry = await EnsureRowDataAsync(row, cancellation.Token);
-            if (entry is null || cancellation.IsCancellationRequested || IsArchiveBusy ||
+            if (cancellation.IsCancellationRequested || IsArchiveBusy ||
                 !ReferenceEquals(NpkFileListBox.SelectedItem, row))
             {
                 return;
             }
-
-            if (_currentRow is not null && _currentRow != row)
+            if (entry is null)
             {
-                _currentRow.State = ArchiveEntryState.Cached;
+                Preview.ShowUnavailable();
+                return;
             }
-            row.State = ArchiveEntryState.PrimaryLoad;
-            _currentRow = row;
-            await Preview.SetFileAsync(entry);
+            await Preview.SetFileAsync(entry, row.DisplayName);
         }
         finally
         {
@@ -863,6 +894,10 @@ public partial class MainWindow : Window
         }
         row.Entry.Filename = name;
         row.DisplayName = NpkUtil.GetFilenameInConfig(_config, row.Handle.Info, row.Entry);
+        if (ReferenceEquals(_currentRow, row))
+        {
+            Preview.UpdateEntryName(row.DisplayName);
+        }
         RefreshVisibleRows();
     }
 
@@ -930,12 +965,19 @@ public partial class MainWindow : Window
     private async Task RunExportAsync(
         ArchiveSession session, ArchiveExportItem[] items, string root, ArchiveExportOptions options, string title)
     {
+        using var cancellation = new CancellationTokenSource();
+        _exportCancellation = cancellation;
         var progress = BeginExport(title, items.Length);
         IReadOnlyList<string> failures;
         try
         {
             failures = await session.RunAsync((_, token) =>
-                ArchiveExport.Run(items, root, options, progress, token));
+                ArchiveExport.Run(items, root, options, progress, token), cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Log.Info($"Archive export cancelled: {root}");
+            return;
         }
         catch (Exception exception)
         {
@@ -944,6 +986,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _exportCancellation = null;
             EndExport();
         }
 
@@ -958,8 +1001,10 @@ public partial class MainWindow : Window
     private IProgress<int> BeginExport(string title, int total)
     {
         var progress = _exportProgress.Begin(title, total);
-        OpenFileMenuItem.IsEnabled = false;
-        ActiveConfigComboBox.IsEnabled = false;
+        EntryCountText.IsVisible = false;
+        CancelButton.IsEnabled = true;
+        CancelButton.IsVisible = true;
+        SetArchiveControlsEnabled(false);
         UnloadNpkMenuItem.IsEnabled = false;
         ExtractAllButton.IsEnabled = false;
         ExtractFilteredButton.IsEnabled = false;
@@ -970,12 +1015,29 @@ public partial class MainWindow : Window
     private void EndExport()
     {
         _exportProgress.End();
-        OpenFileMenuItem.IsEnabled = true;
-        ActiveConfigComboBox.IsEnabled = true;
+        EntryCountText.IsVisible = true;
+        CancelButton.IsVisible = false;
+        SetArchiveControlsEnabled(true);
         UnloadNpkMenuItem.IsEnabled = _session is not null;
         ExtractAllButton.IsEnabled = true;
         ExtractFilteredButton.IsEnabled = true;
         SetListLocked(false);
+    }
+
+    private void SetArchiveControlsEnabled(bool enabled)
+    {
+        OpenArchiveButton.IsEnabled = enabled;
+        OpenFileMenuItem.IsEnabled = enabled;
+        ActiveConfigComboBox.IsEnabled = enabled;
+    }
+
+    private void UpdateEntryCount()
+    {
+        var total = _entries.Rows.Count;
+        var matches = _entries.Matches.Count;
+        var selected = NpkFileListBox.SelectedItems?.Count ?? 0;
+        var count = matches == total ? $"{total:N0} entries" : $"{matches:N0} of {total:N0} entries";
+        EntryCountText.Text = selected == 0 ? count : $"{count} · {selected:N0} selected";
     }
 
     private void SetListLocked(bool locked)
@@ -983,6 +1045,7 @@ public partial class MainWindow : Window
         _listLocked = locked;
         NpkFileListBox.IsHitTestVisible = !locked;
         NpkFileListBox.Opacity = locked ? 0.7 : 1.0;
+        Preview.SetActionsEnabled(!locked);
     }
 
     private async void OnUnloadNpkClick(object? sender, RoutedEventArgs e)
@@ -1016,12 +1079,16 @@ public partial class MainWindow : Window
         Preview.SetArchive(null, null);
         _entries.Reset();
         NpkFileListBox.ItemsSource = Array.Empty<object>();
+        UpdateEntryCount();
         _currentRow = null;
         _wwiseIndex = null;
         Title = "NeoXtractor";
+        ArchiveNameText.Text = "No archive open";
+        ToolTip.SetTip(ArchiveNameText, null);
         UnloadNpkMenuItem.IsEnabled = false;
         ExtractButtonsPanel.IsVisible = false;
-        LoadingProgressBar.IsVisible = false;
+        LoadProgressPanel.IsVisible = false;
+        EntryCountText.IsVisible = true;
         CancelButton.IsVisible = false;
         SetListLocked(_loading || _closingRequested);
 

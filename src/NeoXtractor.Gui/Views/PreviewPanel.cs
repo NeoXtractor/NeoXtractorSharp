@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
 using NeoXtractor.Core.Archives;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Npk;
@@ -15,8 +17,18 @@ public sealed class PreviewPanel : UserControl
 {
     public const string SelectEntryText = "Select an entry to preview.";
 
-    private readonly TextBlock _status = new();
-    private readonly ComboBox _selector = new() { MinWidth = 150 };
+    private readonly TextBlock _fileName = new()
+    {
+        Text = "Preview",
+        FontSize = 16,
+        FontWeight = FontWeight.SemiBold,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+    private readonly TextBlock _details = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ComboBox _selector = new() { Width = 142 };
+    private readonly Button _export = new() { Content = "Export", IsEnabled = false };
+    private readonly Button _openViewer = new() { Content = "Open viewer", IsEnabled = false };
+    private readonly WrapPanel _actions = new() { IsVisible = false };
     private readonly TextBlock _message = new()
     {
         Text = SelectEntryText,
@@ -28,6 +40,7 @@ public sealed class PreviewPanel : UserControl
     private ArchiveEntry? _currentEntry;
     private ViewerBase? _currentViewer;
     private bool _updatingSelector;
+    private bool _actionsEnabled = true;
     private int _loadGeneration;
 
     public PreviewPanel()
@@ -41,7 +54,7 @@ public sealed class PreviewPanel : UserControl
                 new DoubleTransition
                 {
                     Property = OpacityProperty,
-                    Duration = TimeSpan.FromMilliseconds(160),
+                    Duration = TimeSpan.FromMilliseconds(120),
                 },
             ];
             _viewerHost.Children.Add(viewer);
@@ -56,32 +69,46 @@ public sealed class PreviewPanel : UserControl
             }
         };
 
-        _status.VerticalAlignment = VerticalAlignment.Center;
-
-        var controlBar = new Grid
+        _details[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("TextSecondaryBrush");
+        _selector.Margin = new Thickness(0, 0, 6, 4);
+        _export.Margin = _selector.Margin;
+        _openViewer.Margin = new Thickness(0, 0, 0, 4);
+        _export.Click += (_, _) => ExportRequested?.Invoke();
+        _openViewer.Click += (_, _) =>
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            IsVisible = false,
-            Margin = new Thickness(0, 0, 0, 6),
+            if (_currentViewer is { } viewer)
+            {
+                OpenViewerRequested?.Invoke(viewer.GetType());
+            }
         };
-        controlBar.Children.Add(_status);
-        Grid.SetColumn(_selector, 1);
-        controlBar.Children.Add(_selector);
+        _actions.Children.Add(_selector);
+        _actions.Children.Add(_export);
+        _actions.Children.Add(_openViewer);
+        var header = new Border
+        {
+            Padding = new Thickness(10, 7),
+            Margin = new Thickness(0, 0, 0, 6),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = new StackPanel { Spacing = 4, Children = { _fileName, _details, _actions } },
+        };
+        header[!Border.BorderBrushProperty] = new DynamicResourceExtension("BorderBrush");
+        header[!Border.BackgroundProperty] = new DynamicResourceExtension("SurfaceBrush");
 
         var content = new Grid();
         content.Children.Add(_viewerHost);
         content.Children.Add(_message);
 
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        layout.Children.Add(controlBar);
+        layout.Children.Add(header);
         Grid.SetRow(content, 1);
         layout.Children.Add(content);
         Content = layout;
-
-        SetControlBarVisible(false);
+        SetHeading(null, null);
     }
 
     public IReadOnlyList<ViewerBase> Viewers => _viewers;
+    public event Action? ExportRequested;
+    public event Action<Type>? OpenViewerRequested;
 
     /// <summary>Supplies the archive and its game to each built-in viewer.</summary>
     public void SetArchive(IArchiveReader? archive, string? gameId)
@@ -95,42 +122,46 @@ public sealed class PreviewPanel : UserControl
 
     public ArchiveEntry? CurrentEntry => _currentEntry;
 
-    public void SetControlBarVisible(bool visible)
+    internal void SetActionsEnabled(bool enabled)
     {
-        if (Content is Grid layout && layout.Children[0] is Grid bar)
-        {
-            bar.IsVisible = visible;
-        }
+        _actionsEnabled = enabled;
+        UpdateActions();
     }
 
     public void Clear()
     {
         _loadGeneration++;
         _currentEntry = null;
-        _currentViewer = null;
-        foreach (var viewer in _viewers)
-        {
-            TryUnload(viewer);
-            viewer.IsVisible = false;
-        }
+        HideCurrentViewer();
         _message.Text = SelectEntryText;
         _message.IsVisible = true;
-        _status.Text = string.Empty;
+        SetHeading(null, null);
         _selector.SelectedIndex = -1;
-        SetControlBarVisible(false);
+        _actions.IsVisible = false;
+        UpdateActions();
     }
 
-    public void SetFile(ArchiveEntry entry)
+    internal void ShowPendingEntry(string displayName)
     {
-        if (!BeginEntry(entry, out var index))
-        {
-            return;
-        }
-        SelectViewer(_viewers[index]);
+        Clear();
+        SetHeading(displayName, null);
+        _message.Text = "Loading preview…";
     }
 
-    public Task SetFileAsync(ArchiveEntry entry) =>
-        BeginEntry(entry, out var index) ? ShowViewerAsync(_viewers[index]) : Task.CompletedTask;
+    internal void ShowUnavailable() => _message.Text = "Preview unavailable for this entry.";
+
+    internal void UpdateEntryName(string displayName)
+    {
+        var metadata = _currentEntry is { } entry
+            ? $"{NpkUtil.FormatBytes(entry.FileOriginalLength)} · Signature 0x{entry.FileSignature:x}"
+            : null;
+        SetHeading(displayName, metadata);
+    }
+
+    public void SetFile(ArchiveEntry entry) => _ = SetFileAsync(entry);
+
+    public Task SetFileAsync(ArchiveEntry entry, string? displayName = null) =>
+        BeginEntry(entry, displayName, out var index) ? ShowViewerAsync(_viewers[index]) : Task.CompletedTask;
 
     public void SelectViewer(ViewerBase viewer) => _ = ShowViewerAsync(viewer);
 
@@ -138,17 +169,17 @@ public sealed class PreviewPanel : UserControl
     {
         if (_currentViewer is not null && _currentEntry is not null)
         {
-            TryUnload(_currentViewer);
             _ = ShowViewerAsync(_currentViewer);
         }
     }
 
-    private bool BeginEntry(ArchiveEntry entry, out int index)
+    private bool BeginEntry(ArchiveEntry entry, string? displayName, out int index)
     {
         Clear();
         _currentEntry = entry;
-        _status.Text = $"Signature: 0x{entry.FileSignature:x} | Size: {NpkUtil.FormatBytes(entry.FileOriginalLength)}";
-        SetControlBarVisible(true);
+        UpdateEntryName(displayName ?? entry.Filename);
+        _actions.IsVisible = true;
+        UpdateActions();
 
         var isText = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Text);
         index = ViewerRegistry.FindBestViewerIndex(_viewers, entry.Extension, isText);
@@ -162,19 +193,48 @@ public sealed class PreviewPanel : UserControl
         return false;
     }
 
+    private void SetHeading(string? path, string? metadata)
+    {
+        var normalized = path?.Replace('\\', '/');
+        var separator = normalized?.LastIndexOf('/') ?? -1;
+        _fileName.Text = normalized is { Length: > 0 } ? normalized[(separator + 1)..] : "Preview";
+        var directory = separator > 0 ? normalized![..separator] : null;
+        _details.Text = directory is not null && metadata is not null
+            ? $"{directory} · {metadata}"
+            : directory ?? metadata;
+        _details.IsVisible = !string.IsNullOrEmpty(_details.Text);
+        ToolTip.SetTip(_fileName, path);
+        ToolTip.SetTip(_details, _details.Text);
+    }
+
+    private void UpdateActions()
+    {
+        _selector.IsEnabled = _actionsEnabled;
+        _export.IsEnabled = _actionsEnabled && _currentEntry is not null;
+        _openViewer.IsEnabled = _actionsEnabled && _currentViewer is not null;
+    }
+
+    private void HideCurrentViewer()
+    {
+        if (_currentViewer is { } viewer)
+        {
+            viewer.IsVisible = false;
+            TryUnload(viewer);
+            _currentViewer = null;
+        }
+    }
+
     private async Task ShowViewerAsync(ViewerBase viewer)
     {
         var generation = ++_loadGeneration;
-        _message.IsVisible = false;
-        foreach (var candidate in _viewers)
-        {
-            TryUnload(candidate);
-            candidate.IsVisible = false;
-        }
+        _message.Text = "Loading preview…";
+        _message.IsVisible = true;
+        HideCurrentViewer();
 
         _currentViewer = viewer;
-        viewer.IsVisible = true;
         viewer.Opacity = 0;
+        viewer.IsVisible = true;
+        UpdateActions();
         var index = _viewers.IndexOf(viewer);
         if (index >= 0 && _selector.SelectedIndex != index)
         {
@@ -191,6 +251,7 @@ public sealed class PreviewPanel : UserControl
 
         if (_currentEntry is null)
         {
+            _message.IsVisible = false;
             viewer.Opacity = 1;
             return;
         }
@@ -200,6 +261,7 @@ public sealed class PreviewPanel : UserControl
             await viewer.SetFileAsync(_currentEntry);
             if (generation == _loadGeneration)
             {
+                _message.IsVisible = false;
                 viewer.Opacity = 1;
             }
         }

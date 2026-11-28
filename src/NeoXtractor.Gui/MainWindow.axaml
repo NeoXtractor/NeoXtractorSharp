@@ -12,6 +12,29 @@
         MinHeight="0"
         WindowStartupLocation="CenterScreen">
 
+  <Window.Styles>
+    <Style Selector="GridSplitter.archive-divider">
+      <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+    </Style>
+    <Style Selector="GridSplitter.archive-divider:pointerover">
+      <Setter Property="Background" Value="{DynamicResource PrimaryBrush}" />
+    </Style>
+    <Style Selector="FlyoutPresenter.archive-filters">
+      <Style.Animations>
+        <Animation Duration="0:0:0.14" FillMode="Forward">
+          <KeyFrame Cue="0%">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="TranslateTransform.Y" Value="-4" />
+          </KeyFrame>
+          <KeyFrame Cue="100%">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="TranslateTransform.Y" Value="0" />
+          </KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+  </Window.Styles>
+
   <DockPanel>
     <Menu DockPanel.Dock="Top">
       <MenuItem Header="File">
@@ -46,32 +69,76 @@
       <MenuItem Header="About" Click="OnAboutClick" />
     </Menu>
 
+    <Border DockPanel.Dock="Top" Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,9">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <Button x:Name="OpenArchiveButton" Click="OnOpenFileClick" VerticalAlignment="Center"
+                ToolTip.Tip="Open an archive or audio bank (Ctrl+O)">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Path Data="M1,4 L6,4 L7.5,6 L15,6 L15,14 L1,14 Z" Stretch="Uniform"
+                  Width="15" Height="15" Fill="{DynamicResource PrimaryBrush}" />
+            <TextBlock Text="Open" />
+          </StackPanel>
+        </Button>
+        <TextBlock Grid.Column="1" x:Name="ArchiveNameText" Text="No archive open"
+                   FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <ComboBox Grid.Column="2" x:Name="ActiveConfigComboBox" Width="170" VerticalAlignment="Center"
+                  AutomationProperties.Name="Game configuration" ToolTip.Tip="Game configuration" />
+      </Grid>
+    </Border>
+
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="12,5" MinHeight="42">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+        <Panel VerticalAlignment="Center">
+          <TextBlock x:Name="EntryCountText" Text="0 entries"
+                     Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+          <StackPanel x:Name="LoadProgressPanel" IsVisible="False" Spacing="4">
+            <TextBlock x:Name="LoadProgressText" FontSize="12" TextTrimming="CharacterEllipsis" />
+            <ProgressBar x:Name="LoadingProgressBar" Height="3" />
+          </StackPanel>
+          <StackPanel x:Name="ExportProgressPanel" IsVisible="False" Spacing="4">
+            <TextBlock x:Name="ExportProgressText" FontSize="12" TextTrimming="CharacterEllipsis" />
+            <ProgressBar x:Name="ExportProgressBar" Height="3" />
+          </StackPanel>
+        </Panel>
+        <Button Grid.Column="1" x:Name="CancelButton" Content="Cancel" IsVisible="False"
+                ToolTip.Tip="Cancel the current archive operation." />
+      </Grid>
+    </Border>
+
     <Grid x:Name="MainContentGrid" Margin="9">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" MinWidth="270" />
         <ColumnDefinition Width="8" />
         <ColumnDefinition Width="2*" MinWidth="180" />
       </Grid.ColumnDefinitions>
-      <Grid Grid.Column="0" x:Name="LeftPanel" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-          <Label Content="Active Config:" FontWeight="Bold" Width="100" />
-          <ComboBox Grid.Column="1" x:Name="ActiveConfigComboBox" HorizontalAlignment="Stretch" />
+      <Grid Grid.Column="0" x:Name="LeftPanel" Margin="3,0,6,0"
+            RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+        <TextBox Text="{CompiledBinding SearchText, Mode=TwoWay}"
+                 PlaceholderText="Search by name or path..." AutomationProperties.Name="Search entries" />
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <ComboBox ItemsSource="{CompiledBinding Categories}" HorizontalAlignment="Stretch"
+                    SelectedItem="{CompiledBinding SelectedCategory, Mode=TwoWay}"
+                    AutomationProperties.Name="Entry category" />
+          <Button Grid.Column="1" x:Name="FilterOptionsButton" Content="{CompiledBinding FilterOptionsLabel}">
+            <Button.Flyout>
+              <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="archive-filters">
+                <StackPanel Spacing="4" MinWidth="170">
+                  <TextBlock Text="Entry types" FontWeight="SemiBold" Margin="0,0,0,4" />
+                  <CheckBox Content="Binary Files" IsChecked="{CompiledBinding IncludeBinary, Mode=TwoWay}" />
+                  <CheckBox Content="Text Files" IsChecked="{CompiledBinding IncludeText, Mode=TwoWay}" />
+                  <CheckBox Content="Slot Files" IsChecked="{CompiledBinding IncludeSlot, Mode=TwoWay}" />
+                  <CheckBox Content="Only 'biped head' meshes"
+                            IsChecked="{CompiledBinding MeshBipedHead, Mode=TwoWay}"
+                            IsVisible="{CompiledBinding IsMeshFilterSelected}" />
+                </StackPanel>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
         </Grid>
 
-        <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
-        <TextBox Grid.Row="2" Text="{CompiledBinding SearchText, Mode=TwoWay}" PlaceholderText="Search by name or path..." />
-        <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
-          <CheckBox Content="Binary Files" IsChecked="{CompiledBinding IncludeBinary, Mode=TwoWay}" />
-          <CheckBox Grid.Column="1" Content="Text Files" IsChecked="{CompiledBinding IncludeText, Mode=TwoWay}" />
-          <CheckBox Grid.Column="2" Content="Slot Files" IsChecked="{CompiledBinding IncludeSlot, Mode=TwoWay}" />
-        </Grid>
-        <ComboBox Grid.Row="4" ItemsSource="{CompiledBinding Categories}"
-                  SelectedItem="{CompiledBinding SelectedCategory, Mode=TwoWay}" />
-        <CheckBox Grid.Row="5" Content="Only 'biped head' meshes"
-                  IsChecked="{CompiledBinding MeshBipedHead, Mode=TwoWay}"
-                  IsVisible="{CompiledBinding IsMeshFilterSelected}" />
-
-        <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple"
+        <ListBox Grid.Row="2" x:Name="NpkFileListBox" SelectionMode="Multiple"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.AllowAutoHide="False">
           <ListBox.DataTemplates>
             <DataTemplate DataType="models:ArchiveDirectoryRow" x:DataType="models:ArchiveDirectoryRow">
@@ -88,7 +155,7 @@
               </Grid>
             </DataTemplate>
             <DataTemplate DataType="models:EntryRow" x:DataType="models:EntryRow">
-              <Grid ColumnDefinitions="22,20,*" Background="{Binding Background}" Margin="{Binding TreeIndent}" MinHeight="22">
+              <Grid ColumnDefinitions="22,20,*" Margin="{Binding TreeIndent}" MinHeight="22">
                 <Path Grid.Column="1" Data="{Binding Icon}" Fill="{Binding IconBrush}" Width="14" Height="14"
                       Stretch="Uniform" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="{Binding TreeName}" Foreground="{Binding Foreground}"
@@ -99,14 +166,7 @@
           </ListBox.DataTemplates>
         </ListBox>
 
-        <ProgressBar Grid.Row="7" x:Name="LoadingProgressBar" IsVisible="False" />
-        <StackPanel Grid.Row="7" x:Name="ExportProgressPanel" IsVisible="False" Spacing="2">
-          <TextBlock x:Name="ExportProgressText" FontSize="12" TextTrimming="CharacterEllipsis" />
-          <ProgressBar x:Name="ExportProgressBar" />
-        </StackPanel>
-        <Button Grid.Row="8" x:Name="CancelButton" Content="Cancel" IsVisible="False"
-                ToolTip.Tip="Cancel loading the NPK file." HorizontalAlignment="Stretch" />
-        <Grid Grid.Row="9" x:Name="ExtractButtonsPanel" ColumnDefinitions="*,*" ColumnSpacing="6"
+        <Grid Grid.Row="3" x:Name="ExtractButtonsPanel" ColumnDefinitions="*,*" ColumnSpacing="8"
               IsVisible="False">
           <Button x:Name="ExtractAllButton" Content="Extract All"
                   ToolTip.Tip="Extract all files in the NPK file." HorizontalAlignment="Stretch" />
@@ -115,11 +175,12 @@
         </Grid>
       </Grid>
 
-      <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+      <GridSplitter Grid.Column="1" Classes="archive-divider"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                    Background="{DynamicResource BorderBrush}" Focusable="True"
+                    Focusable="True"
                     AutomationProperties.Name="Resize archive entries and preview" />
-      <views:PreviewPanel Grid.Column="2" x:Name="Preview" />
+      <views:PreviewPanel Grid.Column="2" x:Name="Preview" Margin="6,0,3,0" />
     </Grid>
   </DockPanel>
 </Window>

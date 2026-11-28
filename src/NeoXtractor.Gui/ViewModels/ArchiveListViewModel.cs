@@ -77,6 +77,16 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
         set => UpdateFilter(_filter.MeshBipedHead, value, enabled => _filter.MeshBipedHead = enabled);
     }
 
+    public string FilterOptionsLabel
+    {
+        get
+        {
+            var count = (IncludeBinary ? 0 : 1) + (IncludeText ? 0 : 1) + (IncludeSlot ? 0 : 1)
+                + (_filter.RequiresBipedHead ? 1 : 0);
+            return count == 0 ? "Filters" : $"Filters · {count}";
+        }
+    }
+
     public IReadOnlyList<EntryRow> Rows => _rows;
 
     public IReadOnlyList<EntryRow> Matches => _matches;
@@ -120,7 +130,6 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
 
         row.Entry = entry;
         row.IsLoaded = true;
-        row.State = entry.State;
         row.IsError = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Error);
         row.IsEncrypted = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted);
 
@@ -174,6 +183,7 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
 
         apply(value);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilterOptionsLabel)));
         FiltersChanged?.Invoke();
     }
 }

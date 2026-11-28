@@ -29,6 +29,12 @@ internal sealed class ArchiveExportProgress(Control panel, ProgressBar bar, Text
         });
     }
 
+    public void ShowCancelling()
+    {
+        _generation++;
+        text.Text = "Cancelling…";
+    }
+
     public void End()
     {
         IsActive = false;
