@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Audio;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping;
 using NeoXtractor.Core.Plugins;
@@ -310,9 +311,9 @@ public partial class MainWindow : Window
             .ToArray();
         var filters = new List<FilePickerFileType>
         {
-            new("Supported Archives")
+            new("Supported Files")
             {
-                Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", .. pluginPatterns],
+                Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", "*.bnk", "*.fsb", .. pluginPatterns],
             },
         };
         if (pluginPatterns.Length > 0)
@@ -325,20 +326,58 @@ public partial class MainWindow : Window
         filters.Add(new FilePickerFileType("NPK Files (*.npk *.expk)") { Patterns = ["*.npk", "*.expk"] });
         filters.Add(new FilePickerFileType("IDX Files (*.idx)") { Patterns = ["*.idx"] });
         filters.Add(new FilePickerFileType("WPK Files (*.wpk)") { Patterns = ["*.wpk"] });
+        filters.Add(new FilePickerFileType("Audio Banks (*.bnk *.fsb)") { Patterns = ["*.bnk", "*.fsb"] });
         filters.Add(FilePickerFileTypes.All);
 
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open Archive File",
+            Title = "Open Archive or Audio Bank",
             AllowMultiple = false,
             FileTypeFilter = filters,
         });
         if (files.Count > 0 && !IsArchiveBusy)
         {
-            await (_archiveOperation = LoadArchiveAsync(files[0].Path.LocalPath));
+            var path = files[0].Path.LocalPath;
+            if (AudioBank.IsBankExtension(Path.GetExtension(path).TrimStart('.')))
+            {
+                await OpenAudioBankAsync(path);
+                return;
+            }
+
+            await (_archiveOperation = LoadArchiveAsync(path));
             if (!_closingRequested)
             {
                 RefreshVisibleRows();
+            }
+        }
+    }
+
+    private async Task OpenAudioBankAsync(string path)
+    {
+        try
+        {
+            var data = await Task.Run(() => SharedFile.ReadAllBytes(path));
+            if (_closingRequested)
+            {
+                return;
+            }
+
+            var entry = new ArchiveEntry
+            {
+                Filename = path,
+                Data = data,
+                FileLength = (uint)data.Length,
+                FileOriginalLength = (uint)data.Length,
+                Category = ArchiveEntryCategories.Bank,
+                IsLooseFile = true,
+            };
+            await OpenEntryWithAsync(entry, typeof(AudioBankViewer));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            if (!_closingRequested)
+            {
+                await ShowMessageAsync("Cannot open audio bank", exception.Message, okOnly: true);
             }
         }
     }

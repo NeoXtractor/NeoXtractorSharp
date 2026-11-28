@@ -241,21 +241,20 @@ public sealed class SettingsWindow : Window
         var panel = new StackPanel { Spacing = 6 };
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        row.Children.Add(Label("Wwise audio export:"));
-        _audioCombo.Items.Add(new OptionItem("Keep original (.wem)", "origin"));
+        row.Children.Add(Label("Audio export:"));
+        _audioCombo.Items.Add(new OptionItem("Keep original", "origin"));
+        _audioCombo.Items.Add(new OptionItem("Decode to playable audio", "decoded"));
         _audioCombo.Items.Add(new OptionItem("Ogg Vorbis (.ogg)", "ogg"));
         _audioCombo.SelectionChanged += (_, _) => UpdateAudioWarning();
         row.Children.Add(_audioCombo);
         panel.Children.Add(row);
 
         panel.Children.Add(HintText(
-            "Keep original leaves WEM and BNK files untouched. Ogg exports "
-            + "Vorbis WEM streams, including audio embedded in BNK files. "
-            + "Other WEM codecs cannot be converted to Ogg Vorbis here."));
+            "Decode exports supported Wwise and FMOD tracks as WAV, Ogg Vorbis or Opus, "
+            + "according to the source codec."));
 
         _audioWarning.Text =
-            "Ogg export processes each WEM individually; unsupported codecs "
-            + "or damaged files will be reported.";
+            "Ogg export requires Vorbis tracks.";
         _audioWarning.Foreground = new SolidColorBrush(Color.Parse("#e6a23c"));
         _audioWarning.TextWrapping = TextWrapping.Wrap;
         panel.Children.Add(_audioWarning);

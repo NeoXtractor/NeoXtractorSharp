@@ -36,6 +36,10 @@
           Link="licenses\LICENSE"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\licenses\LICENSE.Fmod5Sharp.txt"
+          Link="licenses\LICENSE.Fmod5Sharp.txt"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\licenses\LICENSE.ww2ogg.md"
           Link="licenses\LICENSE.ww2ogg.md"
           CopyToOutputDirectory="PreserveNewest"

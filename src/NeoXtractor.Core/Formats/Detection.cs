@@ -562,7 +562,7 @@ public static partial class Detection
             // 3D Models
             case "mesh":
                 return ArchiveEntryCategories.Mesh;
-            case "bnk":
+            case "bnk" or "fsb":
                 return ArchiveEntryCategories.Bank;
             case "gim" or "mtg" or "ags" or "unknown1":
                 return ArchiveEntryCategories.Xml;

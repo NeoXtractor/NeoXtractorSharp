@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using NeoXtractor.Core;
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Audio;
 using NeoXtractor.Core.Audio.Wwise;
 using NeoXtractor.Core.Hashing;
 using NeoXtractor.Core.Images;
@@ -88,7 +89,7 @@ internal static class Program
               neoxtractor-cli list     <archive> [--config <json>] [--filter <glob>]
               neoxtractor-cli extract  <archive> [-o <dir>] [--config <json>] [--filter <glob>] [--raw]
               neoxtractor-cli image    <texture|archive> [-o <png>] [--ext <ext>|--entry <id|name>]
-              neoxtractor-cli audio    <wem|bnk> [-o <out>] [--target ogg|opus|wav] [--list]
+              neoxtractor-cli audio    <wem|bnk|fsb> [-o <out>] [--target ogg|opus|wav] [--list]
               neoxtractor-cli nbs      <nbs> [-o <ivf|mkv>] [--to ivf|mkv|info]
               neoxtractor-cli bindict  <pyc> [-o <txt>] [--json]
               neoxtractor-cli mesh     <mesh> [--game <id>] [-o <out>] [--format gltf|obj|smd|ascii|iqe|pmx|fbx] [--info]
@@ -294,38 +295,47 @@ internal static class Program
         return 0;
     }
 
-    /// <summary>Convert a WEM, or list/extract the WEM media of a BNK bank.</summary>
+    /// <summary>Converts WEM audio or lists and exports tracks from an audio bank.</summary>
     private static int ConvertAudio(Dictionary<string, string> options)
     {
         var file = RequireFile(options);
         var data = File.ReadAllBytes(file);
 
-        if (data.AsSpan(0, 4).SequenceEqual("BKHD"u8) || options.ContainsKey("bank"))
+        var target = options.GetValueOrDefault("target")?.ToLowerInvariant();
+        if (AudioBank.IsBank(data) || AudioBank.IsBankExtension(Path.GetExtension(file).TrimStart('.')) ||
+            options.ContainsKey("bank"))
         {
-            var bank = new BnkContainer.Bnk(data);
+            var bank = AudioBank.Open(data);
             if (options.ContainsKey("list"))
             {
-                foreach (var id in bank.ListFiles())
+                foreach (var track in bank.Tracks)
                 {
-                    Console.WriteLine(id);
+                    Console.WriteLine(track.Name);
                 }
                 return 0;
             }
 
             var directory = options.GetValueOrDefault("out") ?? (file + "_bank");
             var exported = 0;
-            foreach (var entry in bank.Files)
+            for (var index = 0; index < bank.Tracks.Count; index++)
             {
-                var path = Path.Combine(directory, $"{entry.FileId}.wem");
-                Directory.CreateDirectory(directory);
-                File.WriteAllBytes(path, entry.Content);
-                exported++;
+                var track = bank.Tracks[index];
+                try
+                {
+                    var clip = bank.ReadTrack(index).ConvertTo(target);
+                    Directory.CreateDirectory(directory);
+                    File.WriteAllBytes(Path.Combine(directory, $"{track.FileStem}.{clip.Extension}"), clip.Data);
+                    exported++;
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    Console.Error.WriteLine($"{track.Name}: {error.Message}");
+                }
             }
-            Console.WriteLine($"Done: {exported} media extracted -> {directory}");
-            return 0;
+            Console.WriteLine($"Done: {exported}/{bank.Tracks.Count} tracks exported -> {directory}");
+            return exported == bank.Tracks.Count ? 0 : 1;
         }
 
-        var target = options.GetValueOrDefault("target");
         if (target is null)
         {
             target = Wem.Probe(data).Codec switch
@@ -336,11 +346,10 @@ internal static class Program
             };
         }
 
-        var output = options.GetValueOrDefault("out")
-                     ?? Path.ChangeExtension(file, target == "opus" ? ".opus" : $".{target}");
-        var result = Wem.Convert(data, target);
-        File.WriteAllBytes(output, result);
-        Console.WriteLine($"{data.Length} bytes -> {result.Length} bytes -> {output}");
+        var result = new AudioClip(data, "wem").ConvertTo(target);
+        var output = options.GetValueOrDefault("out") ?? Path.ChangeExtension(file, result.Extension);
+        File.WriteAllBytes(output, result.Data);
+        Console.WriteLine($"{data.Length} bytes -> {result.Data.Length} bytes -> {output}");
         return 0;
     }
 

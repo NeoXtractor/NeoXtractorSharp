@@ -1,5 +1,5 @@
 using NeoXtractor.Core.Archives;
-using NeoXtractor.Core.Audio.Wwise;
+using NeoXtractor.Core.Audio;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Video.NewBasis;
 
@@ -91,19 +91,20 @@ internal static class ArchiveExport
             var extension = entry.Extension.ToLowerInvariant();
             if (options.AudioTarget != "origin" && extension == "wem")
             {
-                WriteFile(Path.ChangeExtension(output, options.AudioTarget), EncodeWem(entry.Data, options.AudioTarget));
+                var clip = new AudioClip(entry.Data, "wem").ConvertTo(options.AudioTarget);
+                WriteFile(Path.ChangeExtension(output, clip.Extension), clip.Data);
                 return;
             }
 
-            if (options.AudioTarget != "origin" && extension == "bnk")
+            if (options.AudioTarget != "origin" && AudioBank.IsBankExtension(extension))
             {
-                var bank = new BnkContainer.Bnk(entry.Data);
+                var bank = AudioBank.Open(entry.Data);
                 var folder = Path.Combine(Path.GetDirectoryName(output) ?? root, Path.GetFileNameWithoutExtension(output));
-                Directory.CreateDirectory(folder);
-                foreach (var (id, data) in bank.Files)
+                for (var trackIndex = 0; trackIndex < bank.Tracks.Count; trackIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    File.WriteAllBytes(Path.Combine(folder, $"{id}.{options.AudioTarget}"), EncodeWem(data, options.AudioTarget));
+                    var clip = bank.ReadTrack(trackIndex).ConvertTo(options.AudioTarget);
+                    WriteFile(Path.Combine(folder, $"{bank.Tracks[trackIndex].FileStem}.{clip.Extension}"), clip.Data);
                 }
 
                 return;
@@ -118,9 +119,6 @@ internal static class ArchiveExport
 
         WriteFile(output, entry.GetExportData(options.Decoded));
     }
-
-    private static byte[] EncodeWem(byte[] data, string target) =>
-        target == "ogg" ? ExportFormats.WwiseOgg(data) : Wem.Convert(data, target);
 
     private static void WriteFile(string path, byte[] bytes)
     {

@@ -80,7 +80,9 @@ directories such as `Common`, `Misc`, or `Helpers2`.
 | `Archives/`       | Cross-format archive abstractions, archive factory, and open options               |
 | `Npk/`            | NXPK/NPK/EXPK structures, indexes, reading, and decryption              |
 | `Wpk/`            | IDX/WPK reading, path resolution, payload handling, and decryption                 |
-| `Audio/Wwise/`    | WEM/BNK reading and audio data conversion                                          |
+| `Audio/`          | Shared audio bank interface and audio conversion                                   |
+| `Audio/Wwise/`    | WEM/BNK reading and Wwise mapping                                                   |
+| `Audio/Fmod/`     | FSB5 parsing and track export through the managed Fmod5Sharp package                |
 | `Images/`         | Texture data, block decoding, and image encoding                                   |
 | `Mesh/`           | Shared mesh model, mesh parsing, and format import/export                          |
 | `Cocos/`          | CSB/FlatBuffer parsing, resource parsing, and runtime data                         |
@@ -239,6 +241,11 @@ smallest useful extraction within the current solution.
   the indexed payload bytes. Decoded export of `script.py314.lc.npk` writes
   validated NeoX marshal bytes and keeps the recovered source path as
   metadata. Use the full 64-bit resource ID for output filenames.
+- Open Wwise BNK and FMOD FSB5 through `AudioBank.Open`. The GUI bank viewer
+  and CLI use `IAudioBank` to list tracks and read them. FSB5 reconstruction
+  uses managed Fmod5Sharp and returns WAV or Ogg Vorbis according to the source
+  codec. The desktop plays the reconstructed streams using its shared audio
+  viewer. Keep Wwise event and short-ID mapping in `Audio/Wwise/`.
 - `Images/`, `Audio/`, and `Video/` own their respective media
   processing and must not depend on viewers.
 - For new cross-module interactions, prefer explicit interfaces and data

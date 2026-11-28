@@ -17,11 +17,15 @@ public static class BnkContainer
         (int Offset, int Size)? didx = null;
         (int Offset, int Size)? dataChunk = null;
         var offset = 0;
-        while (offset + 8 <= bankData.Length)
+        while (offset <= bankData.Length - 8)
         {
             var tag = bankData.AsSpan(offset, 4);
             var size = BinaryPrimitives.ReadUInt32LittleEndian(bankData.AsSpan(offset + 4, 4));
             var payload = offset + 8;
+            if (size > bankData.Length - payload)
+            {
+                throw new InvalidDataException("Truncated Wwise BNK chunk.");
+            }
             if (tag.SequenceEqual("DIDX"u8) && size >= 12)
             {
                 didx = (payload, (int)size);
@@ -45,7 +49,7 @@ public static class BnkContainer
             var shortId = BinaryPrimitives.ReadUInt32LittleEndian(bankData.AsSpan(record, 4));
             var relOffset = BinaryPrimitives.ReadUInt32LittleEndian(bankData.AsSpan(record + 4, 4));
             var length = BinaryPrimitives.ReadUInt32LittleEndian(bankData.AsSpan(record + 8, 4));
-            if (length == 0 || relOffset + length > dataSize)
+            if (length == 0 || (long)relOffset + length > dataSize)
             {
                 continue;
             }

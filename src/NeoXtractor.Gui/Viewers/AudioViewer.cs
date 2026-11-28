@@ -5,11 +5,12 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LibVLCSharp.Shared;
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Audio;
 using NeoXtractor.Core.Audio.Wwise;
 
 namespace NeoXtractor.Gui.Viewers;
 
-/// <summary>WEM conversion and playback through the cross-platform LibVLC backend.</summary>
+/// <summary>Audio playback through the cross-platform LibVLC backend.</summary>
 public sealed class AudioViewer : ViewerBase
 {
     private readonly TextBlock _info = new() { Text = "No audio loaded." };
@@ -54,7 +55,7 @@ public sealed class AudioViewer : ViewerBase
     }
 
     public override string ViewerName => "Audio Viewer";
-    public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "wem" };
+    public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "wem", "wav", "ogg", "opus" };
 
     public override void SetFile(ArchiveEntry entry)
     {
@@ -82,12 +83,15 @@ public sealed class AudioViewer : ViewerBase
 
     private static PreparedAudio Prepare(ArchiveEntry entry)
     {
-        var info = Wem.Probe(entry.Data);
-        if (info.IsBank) throw new NotSupportedException("This file is a bank, not a single WEM stream.");
-        var target = info.Codec switch { "vorbis" => "ogg", "opus" => "opus", _ => "wav" };
-        byte[] converted;
-        try { converted = Wem.Convert(entry.Data, target); }
-        catch (Exception exception) { throw new NotSupportedException($"Cannot decode this .wem: {exception.Message}", exception); }
+        var clip = new AudioClip(entry.Data, entry.Extension.ToLowerInvariant());
+        var info = clip.Extension is "wem" or "wav"
+            ? Wem.Probe(clip.Data)
+            : new Wem.WemInfo(clip.Extension == "ogg" ? "vorbis" : clip.Extension, 0, 0, 0, false);
+        if (info.IsBank) throw new NotSupportedException("Select a track in the Audio Bank Viewer.");
+        var target = clip.Extension == "wem"
+            ? AudioClip.PlayableWemFormat(info.Codec)
+            : clip.Extension;
+        var converted = clip.ConvertTo(target).Data;
 
         var stem = Path.GetFileNameWithoutExtension(entry.Basename);
         var path = Path.Combine(Path.GetTempPath(), $"neox_{Guid.NewGuid():N}.{target}");
@@ -106,10 +110,10 @@ public sealed class AudioViewer : ViewerBase
     {
         _temporaryAudio = prepared.Path;
         _exportName = prepared.ExportName;
-        _info.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "Codec: {0} | {1} ch | {2} Hz | {3:F2} s", prepared.Codec.ToUpperInvariant(),
-            prepared.Channels, prepared.SampleRate,
-            prepared.SampleRate != 0 ? prepared.DurationSamples / (double)prepared.SampleRate : 0.0);
+        _info.Text = prepared.SampleRate > 0
+            ? FormattableString.Invariant(
+                $"Codec: {prepared.Codec.ToUpperInvariant()} | {prepared.Channels} ch | {prepared.SampleRate} Hz | {prepared.DurationSamples / (double)prepared.SampleRate:F2} s")
+            : $"Codec: {prepared.Codec.ToUpperInvariant()}";
 
         var sampleRate = prepared.Target == "opus" ? 48000 : prepared.SampleRate;
         _duration = prepared.DurationSamples > 0 && sampleRate > 0

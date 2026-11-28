@@ -9,7 +9,7 @@ public static class ViewerRegistry
         () => new CodeEditorViewer(),
         () => new TextureViewer(),
         () => new MeshViewer(),
-        () => new BnkViewer(),
+        () => new AudioBankViewer(),
         () => new AudioViewer(),
         () => new NbsViewer(),
         () => new CocosViewer(),
