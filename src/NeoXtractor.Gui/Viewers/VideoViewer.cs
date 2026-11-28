@@ -11,8 +11,8 @@ using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Viewers;
 
-/// <summary>Playable NewBasis video viewer (gui/widgets/viewers/nbs_viewer.py).</summary>
-public sealed class NbsViewer : ViewerBase
+/// <summary>Plays MP4 media and remuxed NewBasis video.</summary>
+public sealed class VideoViewer : ViewerBase
 {
     private readonly TextBlock _info = new() { Text = "No video loaded." };
     private readonly VideoView _videoView = new() { MinHeight = 240 };
@@ -25,9 +25,14 @@ public sealed class NbsViewer : ViewerBase
     private readonly Button _ivf = new() { Content = "Export IVF...", IsEnabled = false };
     private readonly Button _audio = new() { Content = "Export Audio...", IsEnabled = false };
     private readonly TextBlock _status = new();
+    private readonly StackPanel _exports = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+        IsVisible = false,
+    };
     private readonly DispatcherTimer _timer;
     private NbsVideoData? _video;
-    private byte[]? _ivfBytes;
     private Media? _media;
     private string? _previewPath;
     private double _duration;
@@ -35,7 +40,7 @@ public sealed class NbsViewer : ViewerBase
     private bool _playerReady;
     private int _loadGeneration;
 
-    public NbsViewer()
+    public VideoViewer()
     {
         _export.Click += async (_, _) => await ExportAsync("mkv");
         _ivf.Click += async (_, _) => await ExportAsync("ivf");
@@ -76,14 +81,9 @@ public sealed class NbsViewer : ViewerBase
         controls.Children.Add(_time);
         controls.Children.Add(_volume);
 
-        var exports = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-        };
-        exports.Children.Add(_export);
-        exports.Children.Add(_ivf);
-        exports.Children.Add(_audio);
+        _exports.Children.Add(_export);
+        _exports.Children.Add(_ivf);
+        _exports.Children.Add(_audio);
 
         var layout = new Grid
         {
@@ -93,22 +93,22 @@ public sealed class NbsViewer : ViewerBase
         Grid.SetRow(_info, 0);
         Grid.SetRow(_videoView, 1);
         Grid.SetRow(controls, 2);
-        Grid.SetRow(exports, 3);
+        Grid.SetRow(_exports, 3);
         Grid.SetRow(_status, 4);
         controls.Margin = new Thickness(0, 8, 0, 0);
-        exports.Margin = new Thickness(0, 8, 0, 0);
+        _exports.Margin = new Thickness(0, 8, 0, 0);
         _status.Margin = new Thickness(0, 8, 0, 0);
         layout.Children.Add(_info);
         layout.Children.Add(_videoView);
         layout.Children.Add(controls);
-        layout.Children.Add(exports);
+        layout.Children.Add(_exports);
         layout.Children.Add(_status);
         Content = layout;
     }
 
-    public override string ViewerName => "NBS Viewer";
+    public override string ViewerName => "Video Viewer";
 
-    public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "nbs" };
+    public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "nbs", "mp4" };
 
     private static LibVLC? _sharedLibVlc;
     private MediaPlayer? _mediaPlayer;
@@ -139,6 +139,15 @@ public sealed class NbsViewer : ViewerBase
                 Stop();
             }
         });
+        player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (generation == _loadGeneration && ReferenceEquals(_mediaPlayer, player))
+            {
+                _timer.Stop();
+                _play.Content = "Play";
+                _status.Text = "Playback failed: libVLC could not decode this video.";
+            }
+        });
         _mediaPlayer = player;
         _videoView.MediaPlayer = player;
         _playerReady = true;
@@ -148,105 +157,127 @@ public sealed class NbsViewer : ViewerBase
 
     public override void SetFile(ArchiveEntry entry)
     {
-        Rewind();
+        UnloadFile();
         ApplyPrepared(Prepare(entry));
     }
 
     public override async Task SetFileAsync(ArchiveEntry entry)
     {
-        Rewind();
+        UnloadFile();
         var generation = _loadGeneration;
         var prepared = await Task.Run(() => Prepare(entry));
         if (generation != _loadGeneration)
         {
-            TryDeleteFile(prepared.PreviewPath);
+            TryDeleteFile(prepared.Path);
             return;
         }
 
         ApplyPrepared(prepared);
     }
 
-    private void Rewind()
+    internal void OpenLocalMp4(string path)
+    {
+        UnloadFile();
+        ApplyPrepared(new PreparedVideo(path, IsTemporary: false));
+    }
+
+    private sealed record PreparedVideo(string Path, bool IsTemporary, NbsVideoData? Nbs = null);
+
+    private static PreparedVideo Prepare(ArchiveEntry entry)
+    {
+        if (string.Equals(entry.Extension, "mp4", StringComparison.OrdinalIgnoreCase))
+        {
+            return WritePreviewFile(entry.Data, "mp4");
+        }
+
+        if (!string.Equals(entry.Extension, "nbs", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new NotSupportedException($"Unsupported video extension: {entry.Extension}.");
+        }
+
+        var video = Nbs.Parse(entry.Data);
+        // LibVLC uses Matroska for the NBS video and its optional MP3 track.
+        return WritePreviewFile(Nbs.ToMkv(video), "mkv", video);
+    }
+
+    private static PreparedVideo WritePreviewFile(byte[] bytes, string extension, NbsVideoData? nbs = null)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"neox_video_{Guid.NewGuid():N}.{extension}");
+        try
+        {
+            File.WriteAllBytes(path, bytes);
+            return new PreparedVideo(path, IsTemporary: true, nbs);
+        }
+        catch
+        {
+            TryDeleteFile(path);
+            throw;
+        }
+    }
+
+    private void ApplyPrepared(PreparedVideo prepared)
+    {
+        _video = prepared.Nbs;
+        _previewPath = prepared.IsTemporary ? prepared.Path : null;
+        _exports.IsVisible = _video is not null;
+        if (_video is { } video)
+        {
+            var audioText = video.Audio is not null
+                ? string.Format(CultureInfo.InvariantCulture, "MP3 {0} Hz {1} ch {2:F2} s",
+                    video.Audio.SampleRate, video.Audio.Channels, video.Audio.Seconds)
+                : "none";
+            _info.Text = string.Format(CultureInfo.InvariantCulture,
+                "VP9 {0}x{1} | {2} fps | {3} frames | {4:F2} s | Audio: {5}",
+                video.Width, video.Height, video.Fps, video.FrameCount,
+                video.DurationMs / 1000.0, audioText);
+            _status.Text = $"Unpacked {video.FrameCount} frames; previewing as Matroska.";
+            _duration = video.DurationMs / 1000.0;
+            _export.IsEnabled = true;
+            _ivf.IsEnabled = true;
+            _audio.IsEnabled = video.Audio is not null;
+        }
+        else
+        {
+            _info.Text = "MP4";
+        }
+
+        try
+        {
+            if (!EnsurePlayer())
+            {
+                DeletePreview();
+                return;
+            }
+
+            _media = new Media(_sharedLibVlc!, prepared.Path, FromType.FromPath);
+            _mediaPlayer!.Media = _media;
+            _slider.Maximum = Math.Max(0.001, _duration);
+            _time.Text = $"0:00 / {FormatTime(_duration)}";
+            _play.IsEnabled = true;
+            _stop.IsEnabled = true;
+        }
+        catch
+        {
+            UnloadFile();
+            throw;
+        }
+    }
+
+    public override void UnloadFile()
     {
         _loadGeneration++;
         Stop();
         ReleasePlayer();
         DeletePreview();
-    }
-
-    private sealed record PreparedVideo(NbsVideoData Video, byte[] Ivf, string PreviewPath);
-
-    private static PreparedVideo Prepare(ArchiveEntry entry)
-    {
-        var video = Nbs.Parse(entry.Data);
-        var ivf = Nbs.ToIvf(video);
-
-        // libVLC cannot demux raw IVF, so playback uses a temporary Matroska
-        // file that also carries the MP3 track.
-        var path = Path.Combine(Path.GetTempPath(), $"neox_nbs_{Guid.NewGuid():N}.mkv");
-        try
-        {
-            File.WriteAllBytes(path, Nbs.ToMkv(video));
-        }
-        catch (Exception exception)
-        {
-            TryDeleteFile(path);
-            throw new NotSupportedException($"Cannot prepare this .nbs file: {exception.Message}");
-        }
-
-        return new PreparedVideo(video, ivf, path);
-    }
-
-    private void ApplyPrepared(PreparedVideo prepared)
-    {
-        var video = prepared.Video;
-        _video = video;
-        _ivfBytes = prepared.Ivf;
-        _previewPath = prepared.PreviewPath;
-
-        if (!EnsurePlayer())
-        {
-            DeletePreview();
-            return;
-        }
-
-        _media = new Media(_sharedLibVlc!, _previewPath, FromType.FromPath);
-        _mediaPlayer!.Media = _media;
-
-        var audioText = video.Audio is not null
-            ? string.Format(CultureInfo.InvariantCulture,
-                "MP3 {0} Hz {1} ch {2:F2} s",
-                video.Audio.SampleRate, video.Audio.Channels, video.Audio.Seconds)
-            : "none";
-        _info.Text = string.Format(CultureInfo.InvariantCulture,
-            "VP9 {0}x{1} | {2} fps | {3} frames | {4:F2} s | Audio: {5}",
-            video.Width, video.Height, video.Fps, video.FrameCount,
-            video.DurationMs / 1000.0, audioText);
-        _status.Text = $"Unpacked {video.FrameCount} frames; previewing as Matroska.";
-
-        _duration = video.DurationMs / 1000.0;
-        _slider.Maximum = Math.Max(0.001, _duration);
-        _slider.Value = 0;
-        _time.Text = $"0:00 / {FormatTime(_duration)}";
-        _play.IsEnabled = true;
-        _stop.IsEnabled = true;
-        _slider.IsEnabled = true;
-        _export.IsEnabled = true;
-        _ivf.IsEnabled = true;
-        _audio.IsEnabled = video.Audio is not null;
-    }
-
-    public override void UnloadFile()
-    {
-        Rewind();
         _video = null;
-        _ivfBytes = null;
+        _duration = 0;
         _info.Text = "No video loaded.";
         _status.Text = string.Empty;
         _time.Text = "0:00 / 0:00";
         _play.IsEnabled = false;
         _stop.IsEnabled = false;
         _slider.IsEnabled = false;
+        _exports.IsVisible = false;
         _export.IsEnabled = false;
         _ivf.IsEnabled = false;
         _audio.IsEnabled = false;
@@ -288,13 +319,6 @@ public sealed class NbsViewer : ViewerBase
         try
         {
             _mediaPlayer?.Stop();
-            if (_mediaPlayer is not null)
-            {
-                // Detach before the caller disposes the Media: a player that
-                // still references a disposed Media breaks the D3D11 decoder
-                // (get_buffer() failed) when the next file starts.
-                _mediaPlayer.Media = null;
-            }
         }
         catch (Exception exception)
         {
@@ -311,7 +335,11 @@ public sealed class NbsViewer : ViewerBase
     private void ReleasePlayer()
     {
         _videoView.MediaPlayer = null;
-        _mediaPlayer?.Dispose();
+        if (_mediaPlayer is { } player)
+        {
+            player.Media = null;
+            player.Dispose();
+        }
         _mediaPlayer = null;
         _media?.Dispose();
         _media = null;
@@ -329,16 +357,14 @@ public sealed class NbsViewer : ViewerBase
         if (length > 0)
         {
             _duration = length / 1000.0;
-            _slider.Maximum = Math.Max(0.001, _duration);
         }
 
         var position = Math.Max(0, _mediaPlayer.Time) / 1000.0;
-        if (!_suppressSlider)
-        {
-            _suppressSlider = true;
-            _slider.Value = Math.Min(position, _duration);
-            _suppressSlider = false;
-        }
+        _suppressSlider = true;
+        _slider.Maximum = Math.Max(0.001, _duration);
+        _slider.Value = Math.Min(position, _duration);
+        _suppressSlider = false;
+        _slider.IsEnabled = _duration > 0 && _mediaPlayer.IsSeekable;
         _time.Text = $"{FormatTime(position)} / {FormatTime(_duration)}";
     }
 
@@ -389,7 +415,7 @@ public sealed class NbsViewer : ViewerBase
 
         var (title, extension, payload) = kind switch
         {
-            "ivf" => ("Export IVF", "ivf", _ivfBytes),
+            "ivf" => ("Export IVF", "ivf", Nbs.ToIvf(_video)),
             "mp3" => ("Export Audio", "mp3", _video.Audio?.Mp3),
             _ => ("Export MKV", "mkv", Nbs.ToMkv(_video)),
         };

@@ -12,7 +12,7 @@ internal sealed class ViewerWindows
     public bool HasVisibleWindows => _windows.Values.Any(window => window.IsVisible);
 
     public Task OpenAsync(ArchiveEntry entry, Type viewerType, string title, IArchiveReader? archive,
-        string? gameId, bool activate)
+        string? gameId, bool activate, Func<ViewerBase, Task>? load = null)
     {
         if (!_windows.TryGetValue(viewerType, out var window))
         {
@@ -36,7 +36,7 @@ internal sealed class ViewerWindows
         {
             window.Activate();
         }
-        return window.OpenAsync(entry, archive, gameId);
+        return window.OpenAsync(entry, archive, gameId, load);
     }
 
     public void Activate(Type viewerType)

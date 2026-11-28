@@ -285,7 +285,7 @@ public partial class MainWindow : Window
         {
             new("Supported Files")
             {
-                Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", "*.bnk", "*.fsb", .. pluginPatterns],
+                Patterns = ["*.npk", "*.expk", "*.idx", "*.wpk", "*.bnk", "*.fsb", "*.mp4", .. pluginPatterns],
             },
         };
         if (pluginPatterns.Length > 0)
@@ -299,18 +299,25 @@ public partial class MainWindow : Window
         filters.Add(new FilePickerFileType("IDX Files (*.idx)") { Patterns = ["*.idx"] });
         filters.Add(new FilePickerFileType("WPK Files (*.wpk)") { Patterns = ["*.wpk"] });
         filters.Add(new FilePickerFileType("Audio Banks (*.bnk *.fsb)") { Patterns = ["*.bnk", "*.fsb"] });
+        filters.Add(new FilePickerFileType("MP4 Video (*.mp4)") { Patterns = ["*.mp4"] });
         filters.Add(FilePickerFileTypes.All);
 
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open Archive or Audio Bank",
+            Title = "Open Archive or Media",
             AllowMultiple = false,
             FileTypeFilter = filters,
         });
         if (files.Count > 0 && !IsArchiveBusy)
         {
             var path = files[0].Path.LocalPath;
-            if (AudioBank.IsBankExtension(Path.GetExtension(path).TrimStart('.')))
+            var extension = Path.GetExtension(path);
+            if (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenLocalVideoAsync(path);
+                return;
+            }
+            if (AudioBank.IsBankExtension(extension.TrimStart('.')))
             {
                 await OpenAudioBankAsync(path);
                 return;
@@ -323,6 +330,15 @@ public partial class MainWindow : Window
             }
         }
     }
+
+    private Task OpenLocalVideoAsync(string path) =>
+        _viewerWindows.OpenAsync(new ArchiveEntry { Filename = path }, typeof(VideoViewer),
+            ViewerTitle(typeof(VideoViewer)), archive: null, gameId: null, activate: true,
+            load: viewer =>
+            {
+                ((VideoViewer)viewer).OpenLocalMp4(path);
+                return Task.CompletedTask;
+            });
 
     private async Task OpenAudioBankAsync(string path)
     {

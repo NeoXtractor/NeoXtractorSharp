@@ -24,7 +24,7 @@ internal static class ArchiveScan
         }
 
         return Detection.GetFileCategory(extension) == ArchiveEntryCategories.Other &&
-            extension is not ("txt" or "json" or "xml" or "lua" or "py" or "nxs" or "wem" or "nbs" or "wav" or "ogg");
+            extension is not ("txt" or "json" or "xml" or "lua" or "py" or "nxs" or "wem" or "nbs" or "mp4" or "wav" or "ogg");
     }
 
     public static HashSet<ArchiveEntry> LoadEntries(

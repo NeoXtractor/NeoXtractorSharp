@@ -68,7 +68,11 @@ public sealed class ViewerTabWindow : Window
     /// Same as <see cref="Open"/>, but the viewer loads on a background thread
     /// so the window can be shown before the payload finishes parsing.
     /// </summary>
-    public async Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive, string? gameId = null)
+    public Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive, string? gameId = null) =>
+        OpenAsync(entry, archive, gameId, load: null);
+
+    internal async Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive, string? gameId,
+        Func<ViewerBase, Task>? load)
     {
         var (viewer, tab, created) = CreateTab(entry, archive, gameId);
         if (!created)
@@ -78,7 +82,7 @@ public sealed class ViewerTabWindow : Window
 
         try
         {
-            await viewer.SetFileAsync(entry);
+            await (load is null ? viewer.SetFileAsync(entry) : load(viewer));
         }
         catch (Exception exception)
         {

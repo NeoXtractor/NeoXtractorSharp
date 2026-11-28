@@ -11,7 +11,7 @@ public static class ViewerRegistry
         () => new MeshViewer(),
         () => new AudioBankViewer(),
         () => new AudioViewer(),
-        () => new NbsViewer(),
+        () => new VideoViewer(),
         () => new CocosViewer(),
         () => new PycViewer(),
     };
