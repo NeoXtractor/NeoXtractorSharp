@@ -91,7 +91,7 @@ internal static class Program
               neoxtractor-cli audio    <wem|bnk> [-o <out>] [--target ogg|opus|wav] [--list]
               neoxtractor-cli nbs      <nbs> [-o <ivf|mkv>] [--to ivf|mkv|info]
               neoxtractor-cli bindict  <pyc> [-o <txt>] [--json]
-              neoxtractor-cli mesh     <mesh> [-o <out>] [--format gltf|obj|smd|ascii|iqe|pmx|fbx] [--info]
+              neoxtractor-cli mesh     <mesh> [--game <id>] [-o <out>] [--format gltf|obj|smd|ascii|iqe|pmx|fbx] [--info]
               neoxtractor-cli pathindex build <dir> [-o <bin>]
               neoxtractor-cli pathindex tojson <bin> [-o <json>]
               neoxtractor-cli pathindex fromjson <json> [-o <bin>]

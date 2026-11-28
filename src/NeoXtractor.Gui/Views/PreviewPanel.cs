@@ -27,7 +27,6 @@ public sealed class PreviewPanel : UserControl
     private readonly List<ViewerBase> _viewers;
     private ArchiveEntry? _currentEntry;
     private ViewerBase? _currentViewer;
-    private IArchiveReader? _archive;
     private bool _updatingSelector;
     private int _loadGeneration;
 
@@ -84,17 +83,13 @@ public sealed class PreviewPanel : UserControl
 
     public IReadOnlyList<ViewerBase> Viewers => _viewers;
 
-    /// <summary>Archive used by viewers to resolve referenced resources.</summary>
-    public IArchiveReader? Archive
+    /// <summary>Supplies the archive and its game to each built-in viewer.</summary>
+    public void SetArchive(IArchiveReader? archive, string? gameId)
     {
-        get => _archive;
-        set
+        foreach (var viewer in _viewers)
         {
-            _archive = value;
-            foreach (var viewer in _viewers)
-            {
-                viewer.Archive = value;
-            }
+            viewer.Archive = archive;
+            viewer.GameId = gameId;
         }
     }
 

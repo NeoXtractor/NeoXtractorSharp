@@ -15,6 +15,7 @@ using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Mesh.Formats;
 using NeoXtractor.Core.Npk;
+using NeoXtractor.Core.Plugins;
 using NeoXtractor.Gui.Theme;
 
 namespace NeoXtractor.Gui.Viewers;
@@ -1610,7 +1611,9 @@ public sealed class MeshViewer : ViewerBase
 
     public override IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string> { "mesh" };
 
-    public override async void SetFile(ArchiveEntry entry)
+    public override void SetFile(ArchiveEntry entry) => _ = SetFileAsync(entry);
+
+    public override async Task SetFileAsync(ArchiveEntry entry)
     {
         UnloadFile();
         _entryName = Path.GetFileNameWithoutExtension(
@@ -1631,6 +1634,7 @@ public sealed class MeshViewer : ViewerBase
         var token = cancellation.Token;
         // Capture the bytes before the entry can be released or replaced.
         var bytes = entry.Data;
+        var gameId = GameId;
         _status.Text = "Loading mesh...";
         _status.IsVisible = true;
         try
@@ -1638,7 +1642,8 @@ public sealed class MeshViewer : ViewerBase
             var mesh = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                return new MeshLoader().LoadFromBytes(bytes);
+                var gameParser = gameId is null ? null : GamePlugins.Get(gameId)?.MeshParser;
+                return new MeshLoader(gameParser).LoadFromBytes(bytes);
             }, token);
             if (token.IsCancellationRequested || generation != _loadGeneration) return;
             if (mesh is null)

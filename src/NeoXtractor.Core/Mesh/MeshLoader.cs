@@ -1,55 +1,41 @@
 using NeoXtractor.Core.Infrastructure;
-using NeoXtractor.Core.Plugins;
 
 namespace NeoXtractor.Core.Mesh;
 
-/// <summary>
-/// Tries every known mesh parser (port of MeshLoader in mesh_loader/loader.py).
-/// </summary>
-public sealed class MeshLoader
+/// <summary>Tries the caller's game-specific parser, then the shared NeoX parser.</summary>
+public sealed class MeshLoader(IMeshParser? gameParser = null)
 {
-    private static readonly (string Name, Func<byte[], MeshData> Parse)[] BuiltInParsers =
-    [
-        ("MeshParser0", new MeshParser0().Parse),
-        ("Id5FloatMeshParser", new Id5FloatMeshParser().Parse),
-    ];
+    private static readonly IMeshParser GenericParser = new MeshParser0();
 
-    private static IEnumerable<(string Name, Func<byte[], MeshData> Parse)> GetParsers()
-    {
-        foreach (var parser in BuiltInParsers)
-        {
-            yield return parser;
-        }
-        foreach (var plugin in GamePlugins.Installed)
-        {
-            if (plugin.MeshParser is { } parser)
-            {
-                yield return (parser.GetType().Name, parser.Parse);
-            }
-        }
-    }
-
-    public IReadOnlyList<string> ParserInfo => GetParsers().Select(parser => parser.Name).ToArray();
+    public IReadOnlyList<string> ParserInfo => gameParser is null
+        ? [GenericParser.GetType().Name]
+        : [gameParser.GetType().Name, GenericParser.GetType().Name];
 
     public MeshData? LoadFromBytes(byte[] data)
     {
-        Log.Debug("Parsing mesh data from bytes");
-        foreach (var (name, parse) in GetParsers())
+        var mesh = (gameParser is null ? null : TryParse(gameParser, data)) ?? TryParse(GenericParser, data);
+        if (mesh is null)
         {
-            try
-            {
-                var mesh = parse(data);
-                Log.Info($"Successfully parsed mesh data using {name}");
-                return mesh;
-            }
-            catch (Exception exception)
-            {
-                Log.Warning($"{name} failed to parse mesh data from bytes: {exception.Message}");
-            }
+            Log.Error("All selected mesh parsers failed");
         }
 
-        Log.Error("All byte-based mesh parsers failed");
-        return null;
+        return mesh;
+    }
+
+    private static MeshData? TryParse(IMeshParser parser, byte[] data)
+    {
+        var name = parser.GetType().Name;
+        try
+        {
+            var mesh = parser.Parse(data);
+            Log.Info($"Successfully parsed mesh data using {name}");
+            return mesh;
+        }
+        catch (Exception exception)
+        {
+            Log.Debug($"{name} failed to parse mesh data from bytes: {exception.Message}");
+            return null;
+        }
     }
 
     public MeshData? LoadFromFile(string path)

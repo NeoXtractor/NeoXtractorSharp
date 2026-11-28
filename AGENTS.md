@@ -199,9 +199,15 @@ smallest useful extraction within the current solution.
 - `Python/` reads shared Python bytecode structures. Recover source paths
   from the top-level marshal code object and keep game-specific naming
   and cryptography in the plugin.
-- `Mesh/` parsers produce the shared mesh data model. Game-specific mesh parsers
-  use `IMeshParser`. Use `INpkExtension` for game-specific NPK indexes, path
-  lookup, and wrappers. Core owns bounds checks and the shared wrapper loop.
+- Core owns the shared mesh model, generic parser and mesh converters.
+  Put game-specific mesh parsers in the corresponding plugin and expose them
+  through `GamePlugin.MeshParser` (`IMeshParser`). The GUI uses the game chosen
+  when opening the archive. The CLI accepts `mesh <file> --game <id>`.
+  Pass only that game's parser to `MeshLoader`. It tries the selected parser
+  once, then the generic parser if needed. With no game-specific parser,
+  it uses only the generic parser.
+- Use `INpkExtension` for game-specific NPK indexes, path lookup, and wrappers.
+  Core owns bounds checks and the shared wrapper loop.
 - NXPK name sidecars must match the archive's stored index byte for byte.
   Accept only the fixed data layout and fill gaps in the inline name table.
   EggyParty XN key derivation needs the original module path with matching
@@ -926,6 +932,8 @@ dotnet run --project src/NeoXtractor.Cli -c Release --no-build -- selftest --vec
 Without `--vectors`, `selftest` searches for
 `tests/vectors.json` in ancestor directories. Put supplied optional
 vectors for processors and game plugins alongside the main vector file.
+For game-specific `parse` and `convert` cases in `mesh_vectors.json`,
+set `game_id` to the corresponding plugin ID.
 The current tree omits the fixtures. If they are unavailable, state that
 the corresponding check could not run. Report a GUI resource warning
 when the build cannot find `PythonAssetsDir` or a supported assets

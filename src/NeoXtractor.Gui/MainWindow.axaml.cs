@@ -372,9 +372,9 @@ public partial class MainWindow : Window
                     GameId = gameId,
                 }), cancellation.Token);
 
-            _session = new ArchiveSession(reader);
+            _session = new ArchiveSession(reader, gameId);
             cancellation.Token.ThrowIfCancellationRequested();
-            Preview.Archive = reader;
+            Preview.SetArchive(reader, gameId);
 
             _allRows.Clear();
             for (var i = 0; i < reader.FileCount; i++)
@@ -947,7 +947,7 @@ public partial class MainWindow : Window
         {
             window.Activate();
         }
-        await window.OpenAsync(entry, CurrentArchive);
+        await window.OpenAsync(entry, CurrentArchive, _session?.GameId);
     }
 
     private string ViewerTitle(Type viewerType) =>
@@ -1151,7 +1151,7 @@ public partial class MainWindow : Window
         _viewerWindows.Clear();
 
         Preview.Clear();
-        Preview.Archive = null;
+        Preview.SetArchive(null, null);
         _entryTree.Reset();
         _filteredRows.Clear();
         _allRows.Clear();

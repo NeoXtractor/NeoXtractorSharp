@@ -1,6 +1,8 @@
 using NeoXtractor.Core;
 using NeoXtractor.Core.Mapping;
+using NeoXtractor.Core.Mesh;
 using NeoXtractor.Core.Plugins;
+using NeoXtractor.Plugin.IdentityV.Mesh;
 
 namespace NeoXtractor.Plugin.IdentityV;
 
@@ -23,6 +25,8 @@ public sealed class IdentityVPlugin : GamePlugin
         new Cli.PathIndexCommand(),
         new Cli.WwiseIndexCommand(),
     ];
+
+    public override IMeshParser MeshParser { get; } = new Id5FloatMeshParser();
 
     public override IGameSelfTest? SelfTest => new IdentityVSelfTest();
 }

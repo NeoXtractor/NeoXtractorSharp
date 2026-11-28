@@ -1,125 +1,26 @@
-using System.Buffers.Binary;
 using System.Text;
 using NeoXtractor.Core.Infrastructure;
 
 namespace NeoXtractor.Core.Mesh;
 
-/// <summary>Little-endian reader over a byte array, mirroring io.BytesIO + struct.unpack.</summary>
-internal sealed class ByteReader(byte[] data)
-{
-    public int Position { get; set; }
-
-    public int Length => data.Length;
-
-    public byte ReadUInt8()
-    {
-        Ensure(1);
-        return data[Position++];
-    }
-
-    public ushort ReadUInt16()
-    {
-        Ensure(2);
-        var value = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(Position, 2));
-        Position += 2;
-        return value;
-    }
-
-    public short ReadInt16()
-    {
-        Ensure(2);
-        var value = BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(Position, 2));
-        Position += 2;
-        return value;
-    }
-
-    public uint ReadUInt32()
-    {
-        Ensure(4);
-        var value = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(Position, 4));
-        Position += 4;
-        return value;
-    }
-
-    public float ReadFloat()
-    {
-        Ensure(4);
-        var value = BinaryPrimitives.ReadSingleLittleEndian(data.AsSpan(Position, 4));
-        Position += 4;
-        return value;
-    }
-
-    public double ReadHalfFloat()
-    {
-        Ensure(2);
-        var bits = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(Position, 2));
-        Position += 2;
-        return (double)BitConverter.UInt16BitsToHalf(bits);
-    }
-
-    public byte[] ReadBytes(int count)
-    {
-        Ensure(count);
-        var result = data.AsSpan(Position, count).ToArray();
-        Position += count;
-        return result;
-    }
-
-    /// <summary>Byte at the cursor, or 0 at/past EOF (avoids Python's endless loop).</summary>
-    public byte PeekOrZero()
-    {
-        if (Position < 0 || Position >= data.Length)
-        {
-            return 0;
-        }
-
-        return data[Position++];
-    }
-
-    public void Seek(int offset, SeekOrigin origin)
-    {
-        var target = origin switch
-        {
-            SeekOrigin.Begin => offset,
-            SeekOrigin.Current => Position + offset,
-            _ => data.Length + offset,
-        };
-        if (target < 0)
-        {
-            throw new IOException("Negative seek position");
-        }
-
-        Position = target;
-    }
-
-    private void Ensure(int count)
-    {
-        if (Position < 0 || Position + count > data.Length)
-        {
-            throw new InvalidDataException(
-                $"unpack requires a buffer of {count} bytes at offset {Position}");
-        }
-    }
-}
-
 /// <summary>
 /// Standard NeoX mesh parser. Straight port of MeshParser0 / _parse_mesh_testing
 /// in core/mesh_loader/parsers/new_parser.py, including its precedence quirks.
 /// </summary>
-public sealed class MeshParser0
+public sealed class MeshParser0 : IMeshParser
 {
     private const int MaxParentNode8 = 255;
     private const int MaxBoneCount = 20000;
     private const int MaxVertexCount = 500000;
     private const int MaxFaceCount = 250000;
 
-    private delegate int ByteIntReader(ByteReader reader);
+    private delegate int ByteIntReader(MeshBinaryReader reader);
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     public MeshData Parse(byte[] data)
     {
-        var model = ParseMeshTesting(new ByteReader(data));
+        var model = ParseMeshTesting(new MeshBinaryReader(data));
         return Standardize(model);
     }
 
@@ -169,12 +70,12 @@ public sealed class MeshParser0
         return new MeshData { Version = model.Version, Type = model.Type, Mesh = mesh, Bones = bones };
     }
 
-    private RawModel ParseMeshTesting(ByteReader f)
+    private RawModel ParseMeshTesting(MeshBinaryReader f)
     {
         var model = new RawModel();
         var maxParentNode = MaxParentNode8;
         ByteIntReader boneParentRead = reader => reader.ReadUInt8();
-        Func<ByteReader, double> vertFloatRead = reader => reader.ReadFloat();
+        Func<MeshBinaryReader, double> vertFloatRead = reader => reader.ReadFloat();
         ByteIntReader vertBoneRead = reader => reader.ReadUInt8();
         var totalUvData = 0;
         var meshesInsideData = 0;
@@ -695,7 +596,7 @@ public sealed class MeshParser0
     }
 
     /// <summary>Port of bones_is_16().</summary>
-    private static bool BonesIs16(ByteReader f, int bones)
+    private static bool BonesIs16(MeshBinaryReader f, int bones)
     {
         var ret = f.Position;
         f.Seek(bones, SeekOrigin.Current);

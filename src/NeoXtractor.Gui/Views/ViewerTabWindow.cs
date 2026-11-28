@@ -67,9 +67,9 @@ public sealed class ViewerTabWindow : Window
     /// Same as <see cref="Open"/>, but the viewer loads on a background thread
     /// so the window can be shown before the payload finishes parsing.
     /// </summary>
-    public async Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive)
+    public async Task<ViewerBase> OpenAsync(ArchiveEntry entry, IArchiveReader? archive, string? gameId = null)
     {
-        var (viewer, tab, created) = CreateTab(entry, archive);
+        var (viewer, tab, created) = CreateTab(entry, archive, gameId);
         if (!created)
         {
             return viewer;
@@ -88,7 +88,7 @@ public sealed class ViewerTabWindow : Window
     }
 
     private (ViewerBase Viewer, TabItem Tab, bool Created) CreateTab(
-        ArchiveEntry entry, IArchiveReader? archive)
+        ArchiveEntry entry, IArchiveReader? archive, string? gameId = null)
     {
         var key = entry.Filename;
         if (_tabsByKey.TryGetValue(key, out var existing))
@@ -99,6 +99,7 @@ public sealed class ViewerTabWindow : Window
 
         var viewer = _factory();
         viewer.Archive = archive;
+        viewer.GameId = gameId;
 
         var tab = new TabItem { Content = viewer, Tag = key };
         tab.Header = BuildHeader(entry.Filename, () => CloseTab(tab));

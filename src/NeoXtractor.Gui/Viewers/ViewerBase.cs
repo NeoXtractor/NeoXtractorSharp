@@ -10,6 +10,9 @@ public abstract class ViewerBase : UserControl
     /// <summary>Archive the current entry came from, used to resolve sibling resources.</summary>
     public IArchiveReader? Archive { get; set; }
 
+    /// <summary>Game selected when the current archive was opened.</summary>
+    public string? GameId { get; set; }
+
     public abstract string ViewerName { get; }
 
     public virtual IReadOnlySet<string> AcceptedExtensions { get; } = new HashSet<string>();

@@ -20,7 +20,7 @@ internal static class MeshCommand
             throw new ArgumentException($"input mesh file not found: {file}");
         }
 
-        var mesh = new MeshLoader().LoadFromBytes(File.ReadAllBytes(file));
+        var mesh = CreateLoader(options.GetValueOrDefault("game")).LoadFromBytes(File.ReadAllBytes(file));
         if (mesh is null)
         {
             Console.Error.WriteLine($"error: failed to parse mesh file: {file}");
@@ -89,10 +89,11 @@ internal static class MeshCommand
             {
                 var kind = item.GetProperty("kind").GetString()!;
                 var input = Convert.FromHexString(item.GetProperty("input").GetString()!);
+                var gameId = item.TryGetProperty("game_id", out var game) ? game.GetString() : null;
                 var actual = kind switch
                 {
-                    "parse" => ParseActual(input),
-                    "convert" => ConvertActual(input, item.GetProperty("format").GetString()!),
+                    "parse" => ParseActual(CreateLoader(gameId), input),
+                    "convert" => ConvertActual(CreateLoader(gameId), input, item.GetProperty("format").GetString()!),
                     "layout" => RunPluginLayout(item),
                     _ => throw new ArgumentException($"unknown vector kind: {kind}"),
                 };
@@ -105,15 +106,27 @@ internal static class MeshCommand
         }
     }
 
-    private static string ParseActual(byte[] input)
+    private static MeshLoader CreateLoader(string? gameId)
     {
-        var mesh = new MeshLoader().LoadFromBytes(input);
+        if (gameId is null)
+        {
+            return new MeshLoader();
+        }
+
+        var plugin = GamePlugins.Get(gameId)
+            ?? throw new ArgumentException($"unknown game plugin: {gameId}");
+        return new MeshLoader(plugin.MeshParser);
+    }
+
+    private static string ParseActual(MeshLoader loader, byte[] input)
+    {
+        var mesh = loader.LoadFromBytes(input);
         return mesh is null ? "null" : MeshCanonicalJson.Serialize(mesh);
     }
 
-    private static string ConvertActual(byte[] input, string format)
+    private static string ConvertActual(MeshLoader loader, byte[] input, string format)
     {
-        var mesh = new MeshLoader().LoadFromBytes(input)
+        var mesh = loader.LoadFromBytes(input)
             ?? throw new InvalidOperationException("mesh parsing failed");
         return Convert.ToHexString(MeshConverter.Convert(mesh, format)).ToLowerInvariant();
     }

@@ -1,14 +1,16 @@
 using System.Buffers.Binary;
 using System.Text;
 using NeoXtractor.Core.Infrastructure;
+using NeoXtractor.Core.Mesh;
+using MeshGeometry = NeoXtractor.Core.Mesh.Mesh;
 
-namespace NeoXtractor.Core.Mesh;
+namespace NeoXtractor.Plugin.IdentityV.Mesh;
 
 /// <summary>
 /// Parser for the Identity V / NeoX v4 meshes whose vertex attributes are plain
 /// floats. These meshes use a separate layout from the packed v4 geometry stream.
 /// </summary>
-public sealed class Id5FloatMeshParser
+internal sealed class Id5FloatMeshParser : IMeshParser
 {
     private const uint MeshMagic = 0xBBC88034;
     private const int MaxVertexCount = 500000;
@@ -100,7 +102,7 @@ public sealed class Id5FloatMeshParser
             $"MESH: id5/v4-float | VERTS: {vertexCount} | FACES: {faceCount} | " +
             $"UV: {uvTotal} | TAIL: {header.EndOffset - knownEnd}");
 
-        var mesh = new Mesh { Vertexes = vertexCount, Faces = faceCount };
+        var mesh = new MeshGeometry { Vertexes = vertexCount, Faces = faceCount };
         for (var vertex = 0; vertex < vertexCount; vertex++)
         {
             mesh.Position.Add([positions[vertex, 0], positions[vertex, 1], positions[vertex, 2]]);
@@ -150,7 +152,7 @@ public sealed class Id5FloatMeshParser
             throw new InvalidDataException("not a NeoX mesh file");
         }
 
-        var f = new ByteReader(data);
+        var f = new MeshBinaryReader(data);
         _ = f.ReadUInt32(); // magic
         var version = f.ReadUInt16();
         _ = f.ReadUInt16(); // always 0x0500
@@ -294,7 +296,7 @@ public sealed class Id5FloatMeshParser
     }
 
     /// <summary>Same heuristic as MeshParser0's bones_is_16(), with EOF guards.</summary>
-    private static bool BonesIs16(ByteReader f, int bones)
+    private static bool BonesIs16(MeshBinaryReader f, int bones)
     {
         var start = f.Position;
         f.Seek(bones, SeekOrigin.Current);

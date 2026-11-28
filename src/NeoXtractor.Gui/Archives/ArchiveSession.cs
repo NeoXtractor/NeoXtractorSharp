@@ -2,7 +2,7 @@ using NeoXtractor.Core.Archives;
 
 namespace NeoXtractor.Gui.Archives;
 
-internal sealed class ArchiveSession(IArchiveReader reader) : IAsyncDisposable
+internal sealed class ArchiveSession(IArchiveReader reader, string? gameId) : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -10,6 +10,8 @@ internal sealed class ArchiveSession(IArchiveReader reader) : IAsyncDisposable
     private Task? _closeTask;
 
     public IArchiveReader Reader { get; } = reader;
+
+    public string? GameId { get; } = gameId;
 
     public Task<T> RunAsync<T>(
         Func<IArchiveReader, CancellationToken, T> operation, CancellationToken cancellationToken = default)
