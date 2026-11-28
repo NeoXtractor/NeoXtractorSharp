@@ -29,10 +29,20 @@ public sealed class ArchiveEntryFilter
     internal bool IsVisible(EntryRow row, bool hasBipedHead) =>
         MatchesMetadata(row) && (!RequiresBipedHead || hasBipedHead);
 
+    internal bool NeedsContent(EntryRow row)
+    {
+        if ((!IncludeSlot && row.IndexedLooseFile) || !MatchesPathAndCategory(row))
+        {
+            return false;
+        }
+
+        return RequiresBipedHead || (!row.IndexedLooseFile && IncludeBinary != IncludeText);
+    }
+
     private bool MatchesMetadata(EntryRow row)
     {
         var entry = row.Entry;
-        var isSlot = entry?.IsLooseFile ?? false;
+        var isSlot = entry?.IsLooseFile == true || row.IndexedLooseFile;
 
         if (isSlot)
         {
@@ -58,6 +68,11 @@ public sealed class ArchiveEntryFilter
             }
         }
 
+        return MatchesPathAndCategory(row);
+    }
+
+    private bool MatchesPathAndCategory(EntryRow row)
+    {
         if (FilterString.Length > 0 &&
             !row.DisplayName.Contains(FilterString, StringComparison.OrdinalIgnoreCase) &&
             !row.IndexedName.Contains(FilterString, StringComparison.OrdinalIgnoreCase))
@@ -70,10 +85,14 @@ public sealed class ArchiveEntryFilter
             return true;
         }
 
-        var category = entry?.Category;
+        var category = row.Entry?.Category;
         if (category is null || category == ArchiveEntryCategories.Other)
         {
             var extension = Path.GetExtension(row.DisplayName).TrimStart('.');
+            if (extension.Length == 0)
+            {
+                extension = Path.GetExtension(row.IndexedName).TrimStart('.');
+            }
             category = Detection.GetFileCategory(extension);
         }
 

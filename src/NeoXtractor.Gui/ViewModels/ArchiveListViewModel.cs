@@ -91,6 +91,12 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
 
     public IReadOnlyList<EntryRow> Matches => _matches;
 
+    public bool NeedsContentToFilter(EntryRow row) =>
+        row.Entry is null && _filter.NeedsContent(row);
+
+    public bool MatchesCurrentFilter(EntryRow row, bool hasBipedHead) =>
+        _filter.IsVisible(row, hasBipedHead);
+
     public void SetEntries(IArchiveReader? archive, GameConfig? config)
     {
         _rows.Clear();
@@ -107,6 +113,7 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
                 Row = _rows.Count,
                 Handle = handle,
                 IndexedName = info.Filename,
+                IndexedLooseFile = info.IsLooseFile,
                 DisplayName = NpkUtil.GetFilenameInConfig(config, info),
             });
         }
@@ -130,7 +137,7 @@ internal sealed class ArchiveListViewModel : INotifyPropertyChanged
 
         row.Entry = entry;
         row.IsLoaded = true;
-        row.IsError = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Error);
+        row.IsError = entry.GetLoadError() is not null;
         row.IsEncrypted = entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted);
 
         var info = row.Handle.Info;

@@ -17,4 +17,8 @@ public readonly record struct ArchiveEntryInfo(
     long OriginalLength,
     string Compression,
     string Encryption,
-    string IndexHash);
+    string IndexHash)
+{
+    /// <summary>Whether the index points to a loose file instead of a package payload.</summary>
+    public bool IsLooseFile { get; init; }
+}

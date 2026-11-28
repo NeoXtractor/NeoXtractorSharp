@@ -389,49 +389,32 @@ public static class BnkMedia
 
     private static IEnumerable<byte[]> EnumerateBankData(IArchiveReader archive)
     {
-        int? previous = null;
-        for (var row = 0; row < archive.FileCount; row++)
+        foreach (var handle in archive.EnumerateEntries())
         {
-            if (archive.FindEntryById(row) is not { } entry)
-            {
-                continue;
-            }
-            if (!string.Equals(entry.Extension, "bnk", StringComparison.OrdinalIgnoreCase))
+            var entry = handle.FindCached();
+            if (!string.Equals(entry?.Extension ?? Path.GetExtension(handle.Info.Filename).TrimStart('.'),
+                "bnk", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            // Entry payloads are released after the initial scan, so each bank is
-            // loaded on demand. The previous one is freed before the next is
-            // handed out, keeping a single payload resident while the index is
-            // built.
-            if (entry.Data.Length == 0)
+            if (entry is null || entry.DataReleased)
             {
-                if (entry.FileLength == 0)
-                {
-                    continue;
-                }
                 try
                 {
-                    entry = archive.LoadEntry(row);
+                    entry = handle.Decode();
                 }
-                catch (Exception)
+                catch (Exception exception) when (exception is not OperationCanceledException)
                 {
+                    Log.Warning($"Could not read Wwise bank {handle.Info.Filename}: {exception.Message}");
                     continue;
                 }
             }
 
-            if (previous is { } prevRow)
+            if (entry.Data.Length > 0 && entry.GetLoadError() is null)
             {
-                archive.ReleaseEntryData(prevRow);
+                yield return entry.Data;
             }
-            previous = row;
-            yield return entry.Data;
-        }
-
-        if (previous is { } lastRow)
-        {
-            archive.ReleaseEntryData(lastRow);
         }
     }
 

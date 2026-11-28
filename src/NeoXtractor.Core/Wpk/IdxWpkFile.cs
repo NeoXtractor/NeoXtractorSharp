@@ -27,7 +27,11 @@ public sealed class IdxWpkFile : IPathMappedArchive
     private List<WpkIndexRecord> Indices { get; set; } = [];
     public int FileCount => Indices.Count;
 
-    public ArchiveEntryInfo GetEntryInfo(int index) => Indices[index].GetInfo();
+    public ArchiveEntryInfo GetEntryInfo(int index)
+    {
+        var record = Indices[index];
+        return record.GetInfo() with { IsLooseFile = Mode == "idx" && WpkPathResolver.IsSlotFilePkg(record.PkgId) };
+    }
 
     public IEnumerable<ArchiveEntryHandle> EnumerateEntries() => ArchiveEntryHandle.FromIndex(this, GetEntryInfo);
 

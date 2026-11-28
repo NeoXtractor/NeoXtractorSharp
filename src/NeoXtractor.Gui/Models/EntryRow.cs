@@ -12,8 +12,6 @@ public sealed class EntryRow : INotifyPropertyChanged
 {
     public static readonly IBrush ErrorForeground = new SolidColorBrush(Color.Parse("#ff0000"));
 
-    public static readonly Geometry LoadingIcon =
-        Geometry.Parse("M8,1 A7,7 0 1 1 7.99,1 Z M8,4 A4,4 0 1 0 8.01,4 Z");
     public static readonly Geometry WarningIcon =
         Geometry.Parse("M8,1 L15,14 L1,14 Z M7.2,5 L8.8,5 L8.8,10 L7.2,10 Z M7.2,11 L8.8,11 L8.8,12.5 L7.2,12.5 Z");
     public static readonly Geometry ErrorIcon =
@@ -33,6 +31,7 @@ public sealed class EntryRow : INotifyPropertyChanged
     internal ArchiveEntryHandle Handle { get; init; }
 
     public string IndexedName { get; set; } = string.Empty;
+    internal bool IndexedLooseFile { get; init; }
 
     public ArchiveEntry? Entry { get; set; }
 
@@ -100,15 +99,14 @@ public sealed class EntryRow : INotifyPropertyChanged
     }
 
     public Geometry Icon =>
-        !IsLoaded ? LoadingIcon
-        : IsError ? ErrorIcon
+        IsError ? ErrorIcon
         : IsEncrypted ? WarningIcon
         : FileIcon;
 
     public IBrush IconBrush =>
-        !IsLoaded ? new SolidColorBrush(Color.Parse("#757575"))
-        : IsError ? new SolidColorBrush(Color.Parse("#d32f2f"))
+        IsError ? new SolidColorBrush(Color.Parse("#d32f2f"))
         : IsEncrypted ? new SolidColorBrush(Color.Parse("#f57c00"))
+        : !IsLoaded ? new SolidColorBrush(Color.Parse("#757575"))
         : new SolidColorBrush(Color.Parse("#1976d2"));
 
     public IBrush Foreground => IsLoaded && IsError ? ErrorForeground : ThemeTextBrush();

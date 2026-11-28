@@ -423,14 +423,17 @@ following as important architectural constraints:
 
 #### Desktop Scan, Preview, and Export
 
-- The desktop runs open and decode scans on background tasks. `ArchiveScan`
-  coordinates the entry scan and initial Wwise mapping. It requests
-  `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)` workers. The loader
-  limits effective concurrency to the pending work and reader capability.
-  The scan stores metadata and records the Biped Head match from each
-  available payload before release. Keep this filter based on the
-  recorded result so changing the filter neither reloads the archive
-  nor touches the reader on the UI thread.
+- The desktop shows indexed paths before inspecting payloads. At open,
+  scan entries without a recognized extension, the bank and stream
+  candidates needed for Wwise expansion, and entries that an active
+  content filter requires. Preserve the full archive-order scan for
+  readers requiring ordered decoding. Preview and export read other
+  payloads on demand.
+- `ArchiveScan` requests `Math.Clamp(Environment.ProcessorCount - 1, 1, 8)`
+  workers. The loader limits effective concurrency to the pending work
+  and reader capability. Record classification and Biped Head matches
+  before releasing scan payloads. Inspect deferred candidates for these
+  filters in the archive session on a background thread.
 - The desktop's `ArchiveSession` owns the reader and runs background
   reload and export work serially. Publish a preview's decoded payload
   on the UI thread after verifying that its archive and row still exist.

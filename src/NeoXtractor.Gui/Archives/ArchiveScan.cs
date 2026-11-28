@@ -1,4 +1,5 @@
 using NeoXtractor.Core.Archives;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Mapping;
 using NeoXtractor.Gui.Filter;
 
@@ -8,16 +9,33 @@ internal static class ArchiveScan
 {
     private const long CollectionThresholdBytes = 256L * 1024 * 1024;
 
+    public static bool NeedsInitialScan(string displayName, string indexedName, bool wwise)
+    {
+        var extension = Path.GetExtension(displayName).TrimStart('.').ToLowerInvariant();
+        var indexedExtension = Path.GetExtension(indexedName).TrimStart('.').ToLowerInvariant();
+        if (extension.Length == 0)
+        {
+            extension = indexedExtension;
+        }
+
+        if (wwise && (extension is "bnk" or "wem" || indexedExtension is "bnk" or "wem"))
+        {
+            return true;
+        }
+
+        return Detection.GetFileCategory(extension) == ArchiveEntryCategories.Other &&
+            extension is not ("txt" or "json" or "xml" or "lua" or "py" or "nxs" or "wem" or "nbs" or "wav" or "ogg");
+    }
+
     public static HashSet<ArchiveEntry> LoadEntries(
-        IArchiveReader reader, CancellationToken cancellationToken, Action<int> reportProgress)
+        IArchiveReader reader, IReadOnlyList<int> indices, CancellationToken cancellationToken,
+        Action<int>? reportProgress = null)
     {
         var matches = new HashSet<ArchiveEntry>(ReferenceEqualityComparer.Instance);
-        var indices = new int[reader.FileCount];
-        for (var i = 0; i < indices.Length; i++)
+        foreach (var index in indices)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            indices[i] = i;
-            RememberBipedHead(reader.FindEntryById(i));
+            RememberBipedHead(reader.FindEntryById(index));
         }
 
         var published = 0;
@@ -38,7 +56,7 @@ internal static class ArchiveScan
 
             if ((++published & 127) == 0)
             {
-                reportProgress(published);
+                reportProgress?.Invoke(published);
             }
         });
         return matches;

@@ -37,12 +37,14 @@ public partial class MainWindow : Window
     private ArchiveSession? _session;
     private Task _archiveOperation = Task.CompletedTask;
     private Task _archiveUnloadTask = Task.CompletedTask;
+    private bool _scanningFilter;
+    private int _filterVersion;
     private bool _closingRequested;
     private bool _closeApproved;
 
     private IArchiveReader? CurrentArchive => _session?.Reader;
     private bool IsArchiveBusy =>
-        _closingRequested || _closeApproved || _loading || _exportProgress.IsActive ||
+        _closingRequested || _closeApproved || _loading || _scanningFilter || _exportProgress.IsActive ||
         !_archiveOperation.IsCompleted || !_archiveUnloadTask.IsCompleted;
 
     private GameConfig? _config;
@@ -61,7 +63,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _exportProgress = new ArchiveExportProgress(ExportProgressPanel, ExportProgressBar, ExportProgressText);
-        _entries.FiltersChanged += RefreshVisibleRows;
+        _entries.FiltersChanged += OnFiltersChanged;
         DataContext = _entries;
     }
 
@@ -392,37 +394,38 @@ public partial class MainWindow : Window
             _entries.SetEntries(reader, _config);
             RefreshVisibleRows();
 
+            var expandWwise = wwise && IsWwiseArchive(path) && reader is IPathMappedArchive;
+            var mustDecodeInOrder = !reader.CanDecodeConcurrently;
+            var scanRows = _entries.Rows
+                .Where(row => mustDecodeInOrder ||
+                    ArchiveScan.NeedsInitialScan(row.DisplayName, row.IndexedName, expandWwise) ||
+                    _entries.NeedsContentToFilter(row))
+                .Select(row => row.Row)
+                .ToArray();
             LoadingProgressBar.IsIndeterminate = false;
-            LoadingProgressBar.Maximum = Math.Max(1, reader.FileCount);
-            var total = reader.FileCount;
-            LoadProgressText.Text = $"Scanning entries · 0 / {total:N0}";
-            _bipedHeadEntries = await Task.Run(
-                () => ArchiveScan.LoadEntries(reader, cancellation.Token, done =>
-                {
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (ReferenceEquals(_loadCancellation, cancellation) &&
-                            !cancellation.IsCancellationRequested)
-                        {
-                            LoadingProgressBar.Value = done;
-                            LoadProgressText.Text = $"Scanning entries · {done:N0} / {total:N0}";
-                        }
-                    });
-                }),
-                cancellation.Token);
-            cancellation.Token.ThrowIfCancellationRequested();
-
-            for (var i = 0; i < _entries.Rows.Count; i++)
+            LoadingProgressBar.Maximum = Math.Max(1, scanRows.Length);
+            var total = scanRows.Length;
+            if (total > 0)
             {
-                UpdateRowAfterLoad(i);
+                LoadProgressText.Text = $"Scanning entries · 0 / {total:N0}";
+                _bipedHeadEntries = await Task.Run(
+                    () => ArchiveScan.LoadEntries(reader, scanRows, cancellation.Token, done =>
+                    {
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            if (ReferenceEquals(_loadCancellation, cancellation) &&
+                                !cancellation.IsCancellationRequested)
+                            {
+                                LoadingProgressBar.Value = done;
+                                LoadProgressText.Text = $"Scanning entries · {done:N0} / {total:N0}";
+                            }
+                        });
+                    }),
+                    cancellation.Token);
+                cancellation.Token.ThrowIfCancellationRequested();
             }
-            LoadingProgressBar.Value = total;
 
-            // Build the Wwise index only after every entry is loaded: the banks
-            // are read from the package entries, so an index built earlier sees
-            // no banks and leaves every media unnamed
-            // (parity with main_window.py `_loading_complete`).
-            if (wwise && IsWwiseArchive(path) && reader is IPathMappedArchive idxFile)
+            if (expandWwise && reader is IPathMappedArchive idxFile)
             {
                 LoadProgressText.Text = "Restoring audio paths…";
                 var dedupeMedia = _settings.Get("audio.wwise_dedupe_media", true);
@@ -430,8 +433,6 @@ public partial class MainWindow : Window
                     () => ArchiveScan.LoadWwiseMapping(idxFile, path, dedupeMedia, cancellation.Token),
                     cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
-                RebuildRows();
-
                 // Bank payloads and the media they inline are no longer needed
                 // once the labels are applied; viewers reload on demand.
                 for (var index = 0; index < idxFile.FileCount; index++)
@@ -441,6 +442,15 @@ public partial class MainWindow : Window
                         idxFile.ReleaseEntryData(index);
                     }
                 }
+                RebuildRows();
+            }
+            else
+            {
+                foreach (var row in _entries.Rows)
+                {
+                    UpdateRowAfterLoad(row.Row);
+                }
+                RefreshVisibleRows();
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -473,6 +483,7 @@ public partial class MainWindow : Window
             {
                 ExtractButtonsPanel.IsVisible = true;
                 UnloadNpkMenuItem.IsEnabled = true;
+                Dispatcher.UIThread.Post(OnFiltersChanged);
             }
         }
     }
@@ -485,16 +496,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RefreshRowName(EntryRow row)
-    {
-        var previous = row.DisplayName;
-        UpdateRowAfterLoad(row.Row);
-        if (row.DisplayName != previous)
-        {
-            RefreshVisibleRows();
-        }
-    }
-
     /// <summary>
     /// Payload reload for interactive paths; the read runs off the UI thread and
     /// the row is updated after it completes.
@@ -502,14 +503,14 @@ public partial class MainWindow : Window
     private async Task<ArchiveEntry?> EnsureRowDataAsync(EntryRow? row, CancellationToken cancellationToken = default)
     {
         var session = _session;
-        if (row?.Entry is null || session is null || IsArchiveBusy || !_entries.Contains(row) ||
+        if (row is null || session is null || IsArchiveBusy || !_entries.Contains(row) ||
             cancellationToken.IsCancellationRequested)
         {
             return null;
         }
-        if (!row.Entry.DataReleased)
+        if (row.Entry is { DataReleased: false } loaded && loaded.GetLoadError() is null)
         {
-            return row.Entry;
+            return loaded;
         }
         try
         {
@@ -523,14 +524,14 @@ public partial class MainWindow : Window
             {
                 return null;
             }
-            if (row.Entry is { DataReleased: false } current)
+            if (row.Entry is { DataReleased: false } current && current.GetLoadError() is null)
             {
                 return current;
             }
 
             row.Handle.Publish(entry);
             ApplyReloadedEntry(row, entry, hasBipedHead);
-            return entry;
+            return entry.GetLoadError() is null ? entry : null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested ||
             !ReferenceEquals(_session, session))
@@ -539,7 +540,11 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            Log.Error($"Failed to reload entry {row.Row}: {exception.Message}");
+            if (ReferenceEquals(_session, session) && _entries.Contains(row))
+            {
+                row.IsError = true;
+            }
+            Log.Error($"Failed to load entry {row.Row}: {exception.Message}");
             return null;
         }
     }
@@ -547,10 +552,10 @@ public partial class MainWindow : Window
     private void ApplyReloadedEntry(EntryRow row, ArchiveEntry entry, bool hasBipedHead)
     {
         var previous = row.Entry;
-        var wasUnavailable = previous?.FormatMetadata.ContainsKey("load_error") == true;
+        var wasUnavailable = previous?.GetLoadError() is not null;
         if (previous is not null)
         {
-            if (!wasUnavailable && !string.IsNullOrEmpty(previous.Filename))
+            if (!wasUnavailable && entry.GetLoadError() is null && !string.IsNullOrEmpty(previous.Filename))
             {
                 entry.Filename = previous.Filename;
             }
@@ -562,10 +567,11 @@ public partial class MainWindow : Window
             _bipedHeadEntries.Add(entry);
         }
 
-        row.Entry = entry;
-        if (wasUnavailable || entry.FormatMetadata.ContainsKey("load_error"))
+        var previousName = row.DisplayName;
+        UpdateRowAfterLoad(row.Row);
+        if (!string.Equals(previousName, row.DisplayName, StringComparison.Ordinal) || !_entries.MatchesCurrentFilter(row, hasBipedHead))
         {
-            RefreshRowName(row);
+            RefreshVisibleRows();
         }
     }
 
@@ -588,6 +594,65 @@ public partial class MainWindow : Window
             Path.GetFileNameWithoutExtension(path ?? string.Empty),
             "wwise",
             StringComparison.OrdinalIgnoreCase);
+
+    private async void OnFiltersChanged()
+    {
+        _filterVersion++;
+        RefreshVisibleRows();
+        if (IsArchiveBusy || _session is not { } session)
+        {
+            return;
+        }
+
+        _scanningFilter = true;
+        try
+        {
+            int version;
+            do
+            {
+                version = _filterVersion;
+                var indices = _entries.Rows.Where(_entries.NeedsContentToFilter).Select(row => row.Row).ToArray();
+                if (indices.Length == 0)
+                {
+                    return;
+                }
+
+                EntryCountText.Text = "Checking matching entries…";
+                SetListLocked(true);
+                var matches = await session.RunAsync((reader, token) =>
+                    ArchiveScan.LoadEntries(reader, indices, token));
+                if (!ReferenceEquals(_session, session) || _closingRequested)
+                {
+                    return;
+                }
+
+                _bipedHeadEntries.UnionWith(matches);
+                foreach (var index in indices)
+                {
+                    UpdateRowAfterLoad(index);
+                }
+            } while (version != _filterVersion);
+        }
+        catch (OperationCanceledException) when (!ReferenceEquals(_session, session) || _closingRequested)
+        {
+        }
+        catch (Exception exception)
+        {
+            Log.Error($"Could not inspect entries for filtering: {exception.Message}");
+        }
+        finally
+        {
+            _scanningFilter = false;
+            if (ReferenceEquals(_session, session) && !_closingRequested)
+            {
+                if (_listLocked)
+                {
+                    SetListLocked(false);
+                }
+                RefreshVisibleRows();
+            }
+        }
+    }
 
     private void RefreshVisibleRows()
     {
@@ -693,7 +758,7 @@ public partial class MainWindow : Window
         {
             return;
         }
-        if (NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
+        if (NpkFileListBox.SelectedItem is not EntryRow row)
         {
             ClearSelectedPreview();
             return;
@@ -745,7 +810,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (NpkFileListBox.SelectedItem is not EntryRow { Entry: not null } row)
+        if (NpkFileListBox.SelectedItem is not EntryRow row)
         {
             return;
         }
@@ -797,7 +862,7 @@ public partial class MainWindow : Window
         extract.Click += async (_, _) => await ExtractRowsAsync(rows, decoded: true);
         menu.Items.Add(extract);
 
-        if (rows.Any(row => row.Entry?.HasDecodedView == true))
+        if (rows.Any(row => row.Entry is null or { HasDecodedView: true }))
         {
             var raw = new MenuItem { Header = "Extract Raw" };
             raw.Click += async (_, _) => await ExtractRowsAsync(rows, decoded: false);
@@ -863,7 +928,7 @@ public partial class MainWindow : Window
 
     private async Task OpenCurrentEntryInViewerAsync(Type viewerType)
     {
-        if (!IsArchiveBusy && NpkFileListBox.SelectedItem is EntryRow { Entry: not null } row)
+        if (!IsArchiveBusy && NpkFileListBox.SelectedItem is EntryRow row)
         {
             var entry = await EnsureRowDataAsync(row);
             if (entry is not null && !IsArchiveBusy && ReferenceEquals(NpkFileListBox.SelectedItem, row))
@@ -882,18 +947,19 @@ public partial class MainWindow : Window
 
     private async Task RenameAsync(EntryRow row)
     {
-        if (row.Entry is null || IsArchiveBusy || !_entries.Contains(row))
+        var entry = await EnsureRowDataAsync(row);
+        if (entry is null)
         {
             return;
         }
 
-        var name = await WindowDialogs.PromptAsync(this, "Rename", "New file name:", row.Entry.Filename);
+        var name = await WindowDialogs.PromptAsync(this, "Rename", "New file name:", entry.Filename);
         if (string.IsNullOrWhiteSpace(name) || IsArchiveBusy || !_entries.Contains(row))
         {
             return;
         }
-        row.Entry.Filename = name;
-        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, row.Handle.Info, row.Entry);
+        entry.Filename = name;
+        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, row.Handle.Info, entry);
         if (ReferenceEquals(_currentRow, row))
         {
             Preview.UpdateEntryName(row.DisplayName);
@@ -924,9 +990,12 @@ public partial class MainWindow : Window
 
     private static bool IsAudioRow(EntryRow row)
     {
-        var extension = row.Entry?.Extension ?? Path.GetExtension(row.DisplayName).TrimStart('.');
-        return extension.Equals("wem", StringComparison.OrdinalIgnoreCase) || AudioBank.IsBankExtension(extension);
+        return IsAudioExtension(row.Entry?.Extension ?? Path.GetExtension(row.DisplayName).TrimStart('.')) ||
+            (row.Entry is null && IsAudioExtension(Path.GetExtension(row.IndexedName).TrimStart('.')));
     }
+
+    private static bool IsAudioExtension(string extension) =>
+        extension.Equals("wem", StringComparison.OrdinalIgnoreCase) || AudioBank.IsBankExtension(extension);
 
     private Task ExtractNbsAsync(List<EntryRow> rows, string kind) =>
         ExportWithPickerAsync(rows.Where(IsNbsRow).ToList(),
@@ -940,7 +1009,7 @@ public partial class MainWindow : Window
 
     private async Task ExportWithPickerAsync(List<EntryRow> rows, ArchiveExportOptions options, string title)
     {
-        if (IsArchiveBusy || _session is not { } session || TopLevel.GetTopLevel(this) is not { } top)
+        if (rows.Count == 0 || IsArchiveBusy || _session is not { } session || TopLevel.GetTopLevel(this) is not { } top)
         {
             return;
         }
@@ -1022,6 +1091,7 @@ public partial class MainWindow : Window
         ExtractAllButton.IsEnabled = true;
         ExtractFilteredButton.IsEnabled = true;
         SetListLocked(false);
+        Dispatcher.UIThread.Post(OnFiltersChanged);
     }
 
     private void SetArchiveControlsEnabled(bool enabled)
