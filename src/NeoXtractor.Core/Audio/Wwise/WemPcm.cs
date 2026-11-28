@@ -71,11 +71,12 @@ public static class WemPcm
         long dataSize = 0;
 
         var chunkOffset = 12;
-        while (chunkOffset + 8 <= riffSize)
+        while (chunkOffset <= riffSize - 8)
         {
             var fourcc = data.AsSpan(chunkOffset, 4);
             var chunkSize = Read32(data, chunkOffset + 4, littleEndian);
 
+            var nextChunk = WemRiffBounds.NextChunk(chunkOffset, chunkSize, riffSize);
             if (fourcc.SequenceEqual("fmt "u8))
             {
                 fmtOffset = chunkOffset + 8;
@@ -87,7 +88,7 @@ public static class WemPcm
                 dataSize = chunkSize;
             }
 
-            chunkOffset += 8 + (int)chunkSize + (int)(chunkSize & 1);
+            chunkOffset = nextChunk;
         }
 
         if (fmtOffset < 0 || dataOffset < 0 || fmtSize < 16)

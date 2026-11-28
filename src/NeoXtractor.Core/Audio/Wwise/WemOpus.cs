@@ -62,22 +62,23 @@ public static class WemOpus
                 return false;
             }
 
-            var riffSize = Read32(data, 4, littleEndian) + 8;
+            var riffSize = (long)Read32(data, 4, littleEndian) + 8;
             if (riffSize > data.Length)
             {
                 return false;
             }
 
             var chunkOffset = 12;
-            while (chunkOffset + 8 <= riffSize)
+            while (chunkOffset <= riffSize - 8)
             {
                 var chunkSize = Read32(data, chunkOffset + 4, littleEndian);
                 var fourcc = data.AsSpan(chunkOffset, 4);
+                var nextChunk = WemRiffBounds.NextChunk(chunkOffset, chunkSize, riffSize);
 
                 if (fourcc.SequenceEqual("data"u8))
                 {
                     var payload = chunkOffset + 8;
-                    if (payload + 8 > data.Length)
+                    if (chunkSize < 8)
                     {
                         return false;
                     }
@@ -85,10 +86,10 @@ public static class WemOpus
                     {
                         return false;
                     }
-                    return ContainsOpusHead(data, payload, (int)Math.Min(4096, riffSize - payload));
+                    return ContainsOpusHead(data, payload, (int)Math.Min(4096u, chunkSize));
                 }
 
-                chunkOffset += 8 + (int)chunkSize + (int)(chunkSize & 1);
+                chunkOffset = nextChunk;
             }
         }
         catch
@@ -125,7 +126,7 @@ public static class WemOpus
                 throw new ParseErrorStr("missing RIFF");
             }
 
-            var riffSize = Read32(inputData, 4, littleEndian) + 8;
+            var riffSize = (long)Read32(inputData, 4, littleEndian) + 8;
             if (riffSize > inputData.Length)
             {
                 throw new ParseErrorStr("RIFF truncated");
@@ -137,11 +138,12 @@ public static class WemOpus
             var dataSize = 0L;
 
             var chunkOffset = 12;
-            while (chunkOffset + 8 <= riffSize)
+            while (chunkOffset <= riffSize - 8)
             {
                 var fourcc = inputData.AsSpan(chunkOffset, 4);
                 var chunkSize = Read32(inputData, chunkOffset + 4, littleEndian);
 
+                var nextChunk = WemRiffBounds.NextChunk(chunkOffset, chunkSize, riffSize);
                 if (fourcc.SequenceEqual("fmt "u8))
                 {
                     fmtOffset = chunkOffset + 8;
@@ -153,7 +155,7 @@ public static class WemOpus
                     dataSize = chunkSize;
                 }
 
-                chunkOffset += 8 + (int)chunkSize + (int)(chunkSize & 1);
+                chunkOffset = nextChunk;
             }
 
             if (fmtOffset < 0 || dataOffset < 0 || fmtSize < 16)

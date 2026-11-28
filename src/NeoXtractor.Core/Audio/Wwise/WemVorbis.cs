@@ -126,7 +126,7 @@ public sealed class WwiseRiffVorbis
             throw new ParseErrorStr("missing RIFF");
         }
 
-        _riffSize = Read32() + 8;
+        _riffSize = (long)Read32() + 8;
         if (_riffSize > _fileSize)
         {
             throw new ParseErrorStr("RIFF truncated");
@@ -178,7 +178,7 @@ public sealed class WwiseRiffVorbis
                     break;
             }
 
-            chunkOffset = chunkOffset + 8 + (int)chunkSize;
+            chunkOffset = (int)WemRiffBounds.ChunkEnd(chunkOffset, chunkSize, _riffSize);
         }
 
         if (chunkOffset > _riffSize)

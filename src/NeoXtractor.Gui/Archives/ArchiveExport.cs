@@ -71,7 +71,7 @@ internal static class ArchiveExport
     private static void WriteEntry(
         string root, int index, ArchiveEntry entry, ArchiveExportOptions options, CancellationToken cancellationToken)
     {
-        var relative = ExportRelativePath(entry.GetExportFilename(options.Decoded), index);
+        var relative = ArchiveExportPath.FromEntryName(entry.GetExportFilename(options.Decoded), $"unknown_file_{index}");
         var output = Path.Combine(root, relative);
 
         if (options.NbsOnlyTarget is { } kind)
@@ -124,23 +124,5 @@ internal static class ArchiveExport
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, bytes);
-    }
-
-    private static string ExportRelativePath(string filename, int rowIndex)
-    {
-        var parts = filename
-            .Replace('\\', '/')
-            .Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Where(part => part is not "." and not "..")
-            .ToArray();
-        if (parts.Length == 0)
-        {
-            return $"unknown_file_{rowIndex}";
-        }
-        foreach (var invalid in Path.GetInvalidFileNameChars())
-        {
-            parts[^1] = parts[^1].Replace(invalid, '_');
-        }
-        return Path.Combine(parts);
     }
 }

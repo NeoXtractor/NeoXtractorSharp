@@ -85,7 +85,7 @@ internal static class ArchiveCommands
                 // A one-pass export has no consumers of the decoded-entry cache.
                 var entry = npk.DecodeEntry(i);
 
-                var name = SanitizeRelativePath(entry.GetExportFilename(decoded));
+                var name = ArchiveExportPath.FromEntryName(entry.GetExportFilename(decoded));
                 var target = Path.Combine(outputDir, name);
                 entry.SaveToFile(target, decoded);
                 if (entry.DataFlags.HasFlag(ArchiveEntryDataFlags.Encrypted))
@@ -111,18 +111,6 @@ internal static class ArchiveCommands
             Console.WriteLine($"Encrypted payloads preserved: {encrypted}");
         }
         return failed > 0 ? 1 : 0;
-    }
-
-    private static string SanitizeRelativePath(string name)
-    {
-        var parts = name.Split('/', '\\');
-        var safe = parts.Select(part =>
-        {
-            var cleaned = string.Concat(part.Select(c =>
-                Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            return cleaned is "" or "." or ".." ? "_" : cleaned;
-        });
-        return Path.Combine(safe.ToArray());
     }
 
     private static IArchiveReader Open(Dictionary<string, string> options)

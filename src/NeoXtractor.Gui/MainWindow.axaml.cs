@@ -823,8 +823,7 @@ public partial class MainWindow : Window
             menu.Items.Add(raw);
         }
 
-        if (rows.Any(row => row.DisplayName.ToLowerInvariant().EndsWith(".wem") ||
-                            row.DisplayName.ToLowerInvariant().EndsWith(".bnk")))
+        if (rows.Any(IsAudioRow))
         {
             var audio = new MenuItem { Header = "Extract Audio (transcode)" };
             audio.Click += async (_, _) => await ExtractRowsAsync(rows, decoded: true, transcodeAudio: true);
@@ -926,12 +925,22 @@ public partial class MainWindow : Window
     private Task ExtractRowsAsync(List<EntryRow> rows, bool decoded, bool transcodeAudio = false)
     {
         var configured = _settings.GetString("audio.wwise_export", "origin");
-        var audioTarget = transcodeAudio && configured == "origin" ? "ogg" : configured;
+        var audioTarget = transcodeAudio ? "decoded" : configured;
+        if (transcodeAudio)
+        {
+            rows = rows.Where(IsAudioRow).ToList();
+        }
         var videoTarget = _settings.GetString("video.nbs_export", "mkv");
         var title = transcodeAudio
             ? "Converting audio…"
             : decoded ? "Extracting files…" : "Extracting raw files…";
         return ExportWithPickerAsync(rows, new ArchiveExportOptions(decoded, audioTarget, videoTarget), title);
+    }
+
+    private static bool IsAudioRow(EntryRow row)
+    {
+        var extension = row.Entry?.Extension ?? Path.GetExtension(row.DisplayName).TrimStart('.');
+        return extension.Equals("wem", StringComparison.OrdinalIgnoreCase) || AudioBank.IsBankExtension(extension);
     }
 
     private Task ExtractNbsAsync(List<EntryRow> rows, string kind) =>

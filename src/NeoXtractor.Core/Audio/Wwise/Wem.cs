@@ -44,12 +44,13 @@ public static class Wem
         var dataSize = 0L;
 
         var chunkOffset = 12;
-        while (chunkOffset + 8 <= riffSize)
+        while (chunkOffset <= riffSize - 8)
         {
             var chunkSize = littleEndian
                 ? BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(chunkOffset + 4, 4))
                 : BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(chunkOffset + 4, 4));
             var fourcc = data.AsSpan(chunkOffset, 4);
+            var nextChunk = WemRiffBounds.NextChunk(chunkOffset, chunkSize, riffSize);
             if (fourcc.SequenceEqual("fmt "u8))
             {
                 fmtOffset = chunkOffset + 8;
@@ -59,7 +60,7 @@ public static class Wem
             {
                 dataSize = chunkSize;
             }
-            chunkOffset += 8 + (int)chunkSize + (int)(chunkSize & 1);
+            chunkOffset = nextChunk;
         }
 
         if (fmtOffset < 0 || fmtSize < 16)
@@ -91,11 +92,11 @@ public static class Wem
     /// <summary>Identify a WEM payload without converting it (probe).</summary>
     public static WemInfo Probe(byte[] data)
     {
-        if (data.AsSpan(0, 4).SequenceEqual("BKHD"u8))
+        if (data.AsSpan().StartsWith("BKHD"u8))
         {
             return new WemInfo("bank", 0, 0, 0, true);
         }
-        if (data.AsSpan(0, 4).SequenceEqual("AKPK"u8))
+        if (data.AsSpan().StartsWith("AKPK"u8))
         {
             return new WemInfo("pck", 0, 0, 0, false);
         }
@@ -172,7 +173,7 @@ public static class Wem
     /// <summary>Vorbis WEM -> standard Ogg Vorbis bytes (to_ogg).</summary>
     public static byte[] ToOgg(byte[] data, bool inlineCodebooks = false, string? codebookFile = null)
     {
-        if (data.AsSpan(0, 4).SequenceEqual("BKHD"u8))
+        if (data.AsSpan().StartsWith("BKHD"u8))
         {
             throw new WemError("input is a BKHD bank container, not a WEM");
         }
@@ -242,7 +243,7 @@ public static class Wem
     /// <summary>PCM WEM -> 16-bit PCM WAV bytes (to_wav).</summary>
     public static byte[] ToWav(byte[] data)
     {
-        if (data.AsSpan(0, 4).SequenceEqual("BKHD"u8))
+        if (data.AsSpan().StartsWith("BKHD"u8))
         {
             throw new WemError("input is a BKHD bank container, not a WEM");
         }
