@@ -10,8 +10,8 @@ public interface IArchiveReader : IDisposable
     string ArchiveType { get; }
     int FileCount { get; }
 
-    /// <summary>Returns indexed metadata without reading or publishing the payload.</summary>
-    ArchiveEntryInfo GetEntryInfo(int index);
+    /// <summary>Enumerates available entries in archive order without decoding their payloads.</summary>
+    IEnumerable<ArchiveEntryHandle> EnumerateEntries();
 
     /// <summary>Returns the row for a format's hashed resource path, or -1.</summary>
     int FindEntryByPathHash(string relativePath) => -1;

@@ -29,6 +29,8 @@ public sealed class IdxWpkFile : IPathMappedArchive
 
     public ArchiveEntryInfo GetEntryInfo(int index) => Indices[index].GetInfo();
 
+    public IEnumerable<ArchiveEntryHandle> EnumerateEntries() => ArchiveEntryHandle.FromIndex(this, GetEntryInfo);
+
     /// <summary>Plugin id of the game this package belongs to, when known.</summary>
     public string? GameId { get; }
 

@@ -8,7 +8,7 @@ namespace NeoXtractor.Plugin.IdentityV.Ui;
 /// GUI half of the Identity V plugin. It lives in a separate assembly so the
 /// command-line host never has to load Avalonia.
 /// </summary>
-public sealed class IdentityVUiExtension : IGameUiExtension
+public sealed class IdentityVUiExtension : IGamePathMappingUiExtension
 {
     public string GameId => "identity_v";
 

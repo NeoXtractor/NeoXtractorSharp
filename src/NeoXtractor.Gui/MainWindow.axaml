@@ -2,7 +2,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="using:NeoXtractor.Gui.Models"
         xmlns:views="using:NeoXtractor.Gui.Views"
+        xmlns:vm="using:NeoXtractor.Gui.ViewModels"
         x:Class="NeoXtractor.Gui.MainWindow"
+        x:DataType="vm:ArchiveListViewModel"
         Title="NeoXtractor"
         Width="1000"
         Height="800"
@@ -52,15 +54,17 @@
         </StackPanel>
 
         <Label Grid.Row="1" Content="Filters" FontWeight="Bold" />
-        <TextBox Grid.Row="2" x:Name="NameFilterTextBox" PlaceholderText="Search by name or path..." />
+        <TextBox Grid.Row="2" Text="{CompiledBinding SearchText, Mode=TwoWay}" PlaceholderText="Search by name or path..." />
         <Grid Grid.Row="3" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="6">
-          <CheckBox x:Name="BinaryFilterCheckBox" Content="Binary Files" IsChecked="True" />
-          <CheckBox Grid.Column="1" x:Name="TextFilterCheckBox" Content="Text Files" IsChecked="True" />
-          <CheckBox Grid.Column="2" x:Name="SlotFilterCheckBox" Content="Slot Files" IsChecked="True" />
+          <CheckBox Content="Binary Files" IsChecked="{CompiledBinding IncludeBinary, Mode=TwoWay}" />
+          <CheckBox Grid.Column="1" Content="Text Files" IsChecked="{CompiledBinding IncludeText, Mode=TwoWay}" />
+          <CheckBox Grid.Column="2" Content="Slot Files" IsChecked="{CompiledBinding IncludeSlot, Mode=TwoWay}" />
         </Grid>
-        <ComboBox Grid.Row="4" x:Name="CategoryFilterComboBox" />
-        <CheckBox Grid.Row="5" x:Name="BipedHeadCheckBox" Content="Only 'biped head' meshes"
-                  IsVisible="False" />
+        <ComboBox Grid.Row="4" ItemsSource="{CompiledBinding Categories}"
+                  SelectedItem="{CompiledBinding SelectedCategory, Mode=TwoWay}" />
+        <CheckBox Grid.Row="5" Content="Only 'biped head' meshes"
+                  IsChecked="{CompiledBinding MeshBipedHead, Mode=TwoWay}"
+                  IsVisible="{CompiledBinding IsMeshFilterSelected}" />
 
         <ListBox Grid.Row="6" x:Name="NpkFileListBox" SelectionMode="Multiple">
           <ListBox.DataTemplates>

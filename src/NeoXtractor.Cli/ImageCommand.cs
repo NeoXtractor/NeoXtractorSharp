@@ -27,13 +27,13 @@ internal static class ImageCommand
             }
             else
             {
-                for (var i = 0; i < archive.FileCount; i++)
+                foreach (var candidate in archive.EnumerateEntries())
                 {
-                    if (!archive.GetEntryInfo(i).Filename.Contains(entrySpec, StringComparison.OrdinalIgnoreCase))
+                    if (!candidate.Info.Filename.Contains(entrySpec, StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
-                    entry = archive.LoadEntry(i);
+                    entry = candidate.Load();
                     break;
                 }
             }

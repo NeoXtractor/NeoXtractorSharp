@@ -270,7 +270,9 @@ smallest useful extraction within the current solution.
   Existing instances may be called by several archive workers. Use
   per-call state or explicitly synchronize mutable shared state.
 - For a game-specific GUI contribution, implement `IGameUiExtension`
-  in a `.Ui` companion and keep it out of CLI. The desktop
+  in a `.Ui` companion and keep it out of CLI. Implement
+  `IGamePathMappingUiExtension` only when the companion provides a
+  path-mapping dialog. The desktop
   [application startup](src/NeoXtractor.Gui/App.axaml.cs) configures
   `GamePlugins.SharedTypes` before discovery and merges plugin
   defaults with saved settings.
@@ -380,6 +382,10 @@ following as important architectural constraints:
    obtained before the failure. Pass `WpkOpenOptions` for counterpart
    merging, path restoration, and game selection. Exercise those options
    through the host when changing WPK resolution.
+   Enumerate entries through `IArchiveReader.EnumerateEntries()` in hosts
+   that read metadata, preview, or export. Keep handles with their owning
+   reader and rebuild desktop rows when an index is replaced. Use
+   `IArchiveIndexEditor` for positional index editing.
 2. `LoadEntry` decodes and publishes to the reader cache.
    `DecodeEntry` returns an `ArchiveEntry` without publishing it.
    Keep format-specific offsets, flags, and wrapper state in the reader
@@ -1057,7 +1063,7 @@ complete everything at once.
 
 - Keep command implementations out of CLI `Program.cs`.
 - Keep archive-session transitions and UI selection in `MainWindow`.
-  `ArchiveEntryList` owns file rows, filtering and folder projection.
+  `ArchiveListViewModel` owns file rows, bindable filters and folder projection.
   `ArchiveExportProgress` owns export progress display, and `ViewerWindows`
   owns detached viewer creation and cleanup.
 - Clarify the responsibilities of Views, ViewModels, and Viewers. Do not

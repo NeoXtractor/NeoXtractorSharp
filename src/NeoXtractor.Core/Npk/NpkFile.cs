@@ -57,7 +57,9 @@ public sealed class NpkFile : IArchiveReader
         protected override string Encryption => EncryptFlag.ToString();
     }
 
-    public ArchiveEntryInfo GetEntryInfo(int index) => _indices[index].GetInfo();
+    public IEnumerable<ArchiveEntryHandle> EnumerateEntries() => ArchiveEntryHandle.FromIndex(this, GetEntryInfo);
+
+    private ArchiveEntryInfo GetEntryInfo(int index) => _indices[index].GetInfo();
 
     public string FilePath { get; }
 

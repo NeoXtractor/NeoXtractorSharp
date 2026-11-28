@@ -20,7 +20,9 @@ internal sealed class LifeAfterArchive(
     public int FileCount => entries.Count;
     public bool CanDecodeConcurrently => true;
 
-    public ArchiveEntryInfo GetEntryInfo(int index)
+    public IEnumerable<ArchiveEntryHandle> EnumerateEntries() => ArchiveEntryHandle.FromIndex(this, GetEntryInfo);
+
+    private ArchiveEntryInfo GetEntryInfo(int index)
     {
         var row = entries[index];
         return new ArchiveEntryInfo(row.Name, row.Id, row.Offset, row.StoredLength, row.DecodedLength,

@@ -21,28 +21,17 @@ using NeoXtractor.Gui.Settings;
 using NeoXtractor.Gui.Theme;
 using NeoXtractor.Gui.Utils;
 using NeoXtractor.Gui.Viewers;
+using NeoXtractor.Gui.ViewModels;
 using NeoXtractor.Gui.Views;
 
 namespace NeoXtractor.Gui;
 
 public partial class MainWindow : Window
 {
-    private static readonly string[] CategoryValues =
-    [
-        ArchiveEntryCategories.Mesh,
-        ArchiveEntryCategories.Texture,
-        ArchiveEntryCategories.Character,
-        ArchiveEntryCategories.Bank,
-        ArchiveEntryCategories.Skin,
-        ArchiveEntryCategories.Xml,
-        ArchiveEntryCategories.Csb,
-        ArchiveEntryCategories.Other,
-    ];
-
     private readonly SettingsManager _settings = null!;
     private readonly ConfigManager _configManager = null!;
     private readonly ThemeManager _theme = null!;
-    private readonly ArchiveEntryList _entries = new();
+    private readonly ArchiveListViewModel _entries = new();
     private readonly ViewerWindows _viewerWindows = new();
     private bool _updatingTree;
     private ArchiveSession? _session;
@@ -71,6 +60,8 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _exportProgress = new ArchiveExportProgress(ExportProgressPanel, ExportProgressBar, ExportProgressText);
+        _entries.FiltersChanged += RefreshVisibleRows;
+        DataContext = _entries;
     }
 
     public MainWindow(SettingsManager settings, ConfigManager configManager, ThemeManager theme)
@@ -80,13 +71,6 @@ public partial class MainWindow : Window
         _configManager = configManager;
         _theme = theme;
 
-        CategoryFilterComboBox.Items.Add("All");
-        foreach (var category in CategoryValues)
-        {
-            CategoryFilterComboBox.Items.Add(category);
-        }
-        CategoryFilterComboBox.SelectedIndex = 0;
-
         BuildToolsMenu();
         RefreshConfigList();
         WireEvents();
@@ -95,40 +79,6 @@ public partial class MainWindow : Window
     private void WireEvents()
     {
         ActiveConfigComboBox.SelectionChanged += OnConfigChanged;
-        NameFilterTextBox.TextChanged += (_, _) =>
-        {
-            _entries.Filter.FilterString = NameFilterTextBox.Text ?? string.Empty;
-            RefreshVisibleRows();
-        };
-        BinaryFilterCheckBox.IsCheckedChanged += (_, _) =>
-        {
-            _entries.Filter.IncludeBinary = BinaryFilterCheckBox.IsChecked == true;
-            RefreshVisibleRows();
-        };
-        TextFilterCheckBox.IsCheckedChanged += (_, _) =>
-        {
-            _entries.Filter.IncludeText = TextFilterCheckBox.IsChecked == true;
-            RefreshVisibleRows();
-        };
-        SlotFilterCheckBox.IsCheckedChanged += (_, _) =>
-        {
-            _entries.Filter.IncludeSlot = SlotFilterCheckBox.IsChecked == true;
-            RefreshVisibleRows();
-        };
-        CategoryFilterComboBox.SelectionChanged += (_, _) =>
-        {
-            _entries.Filter.FilterType = CategoryFilterComboBox.SelectedIndex <= 0
-                ? null
-                : CategoryFilterComboBox.SelectedItem as string;
-            BipedHeadCheckBox.IsVisible = _entries.Filter.FilterType == ArchiveEntryCategories.Mesh;
-            RefreshVisibleRows();
-        };
-        BipedHeadCheckBox.IsCheckedChanged += (_, _) =>
-        {
-            _entries.Filter.MeshBipedHead = BipedHeadCheckBox.IsChecked == true;
-            RefreshVisibleRows();
-        };
-
         NpkFileListBox.SelectionChanged += OnSelectionChanged;
         NpkFileListBox.DoubleTapped += OnListDoubleTapped;
         NpkFileListBox.KeyDown += OnListKeyDown;
@@ -233,7 +183,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var ui = GameUiExtensions.Find(_config?.GameId);
+        var ui = GameUiExtensions.Find(_config?.GameId) as IGamePathMappingUiExtension;
         var available = ui is not null && _config?.WwiseEventMap == true;
         id5.IsVisible = available;
         id5.IsEnabled = available;
@@ -499,9 +449,9 @@ public partial class MainWindow : Window
 
     private void UpdateRowAfterLoad(int index)
     {
-        if (CurrentArchive is { } archive)
+        if (CurrentArchive is not null)
         {
-            _entries.ApplyCachedEntry(index, archive, _config, _wwiseIndex);
+            _entries.ApplyCachedEntry(index, _config, _wwiseIndex);
         }
     }
 
@@ -533,9 +483,9 @@ public partial class MainWindow : Window
         }
         try
         {
-            var (entry, hasBipedHead) = await session.RunAsync((reader, _) =>
+            var (entry, hasBipedHead) = await session.RunAsync((_, _) =>
             {
-                var decoded = reader.DecodeEntry(row.Row);
+                var decoded = row.Handle.Decode();
                 return (decoded, ArchiveEntryFilter.ContainsBipedHead(decoded.Data));
             }, cancellationToken);
             if (!ReferenceEquals(_session, session) || IsArchiveBusy || !_entries.Contains(row) ||
@@ -548,7 +498,7 @@ public partial class MainWindow : Window
                 return current;
             }
 
-            session.Reader.PublishEntry(row.Row, entry);
+            row.Handle.Publish(entry);
             ApplyReloadedEntry(row, entry, hasBipedHead);
             return entry;
         }
@@ -912,7 +862,7 @@ public partial class MainWindow : Window
             return;
         }
         row.Entry.Filename = name;
-        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, CurrentArchive!.GetEntryInfo(row.Row), row.Entry);
+        row.DisplayName = NpkUtil.GetFilenameInConfig(_config, row.Handle.Info, row.Entry);
         RefreshVisibleRows();
     }
 
@@ -968,7 +918,7 @@ public partial class MainWindow : Window
         }
 
         var items = rows.Where(_entries.Contains)
-            .Select(row => new ArchiveExportItem(row.Row, row.DisplayName, row.Entry)).ToArray();
+            .Select(row => new ArchiveExportItem(row.Row, row.Handle, row.DisplayName, row.Entry)).ToArray();
         var root = folders[0].Path.LocalPath;
         await (_archiveOperation = RunExportAsync(session, items, root, options, title));
         if (!_closingRequested)
@@ -984,8 +934,8 @@ public partial class MainWindow : Window
         IReadOnlyList<string> failures;
         try
         {
-            failures = await session.RunAsync((reader, token) =>
-                ArchiveExport.Run(reader, items, root, options, progress, token));
+            failures = await session.RunAsync((_, token) =>
+                ArchiveExport.Run(items, root, options, progress, token));
         }
         catch (Exception exception)
         {
@@ -1187,7 +1137,7 @@ public partial class MainWindow : Window
                 "Open an IDX package first.", okOnly: true);
             return;
         }
-        if (GameUiExtensions.Find(_config?.GameId) is not { } ui)
+        if (GameUiExtensions.Find(_config?.GameId) is not IGamePathMappingUiExtension ui)
         {
             await WindowDialogs.ShowMessageAsync(this, "ID5 Path Mapping",
                 "This game does not provide a path mapping dialog.", okOnly: true);

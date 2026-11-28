@@ -34,15 +34,17 @@ internal static class ArchiveCommands
         using var npk = Open(options);
         var filter = options.GetValueOrDefault("filter");
         Console.WriteLine($"{"ID",-8}{"Name",-56}{"Offset",-14}{"Length",-12}{"OrigLen",-12}{"Compression",-12}Encryption");
-        for (var i = 0; i < npk.FileCount; i++)
+        var ordinal = -1;
+        foreach (var handle in npk.EnumerateEntries())
         {
-            var index = npk.GetEntryInfo(i);
+            ordinal++;
+            var index = handle.Info;
             if (!Matches(index.Filename, filter))
             {
                 continue;
             }
             Console.WriteLine(
-                $"{i,-8}{Trim(index.Filename, 54),-56}{"0x" + index.Offset.ToString("X8"),-14}" +
+                $"{ordinal,-8}{Trim(index.Filename, 54),-56}{"0x" + index.Offset.ToString("X8"),-14}" +
                 $"{index.StoredLength,-12}{index.OriginalLength,-12}{index.Compression,-12}{index.Encryption}");
         }
         return 0;
@@ -72,9 +74,11 @@ internal static class ArchiveCommands
         var failed = 0;
         var encrypted = 0;
 
-        for (var i = 0; i < npk.FileCount; i++)
+        var ordinal = -1;
+        foreach (var handle in npk.EnumerateEntries())
         {
-            var index = npk.GetEntryInfo(i);
+            ordinal++;
+            var index = handle.Info;
             if (!Matches(index.Filename, filter))
             {
                 continue;
@@ -83,7 +87,7 @@ internal static class ArchiveCommands
             try
             {
                 // A one-pass export has no consumers of the decoded-entry cache.
-                var entry = npk.DecodeEntry(i);
+                var entry = handle.Decode();
                 if (entry.GetLoadError() is { } error)
                 {
                     throw new InvalidDataException(error);
@@ -105,7 +109,7 @@ internal static class ArchiveCommands
             catch (Exception exc)
             {
                 failed++;
-                Console.Error.WriteLine($"entry {i} ({index.Filename}): {exc.Message}");
+                Console.Error.WriteLine($"entry {ordinal} ({index.Filename}): {exc.Message}");
             }
         }
 

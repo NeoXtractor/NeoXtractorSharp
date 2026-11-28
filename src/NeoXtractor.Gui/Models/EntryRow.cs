@@ -34,6 +34,8 @@ public sealed class EntryRow : INotifyPropertyChanged
     private bool _isEncrypted;
 
     public int Row { get; init; }
+    internal ArchiveEntryHandle Handle { get; init; }
+
     public string IndexedName { get; set; } = string.Empty;
 
     public ArchiveEntry? Entry { get; set; }

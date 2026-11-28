@@ -3,6 +3,9 @@ namespace NeoXtractor.Core.Archives;
 /// <summary>A reader whose indexed names and entry order can be changed by an archive workflow.</summary>
 public interface IArchiveIndexEditor : IArchiveReader
 {
+    /// <summary>Reads the metadata at a position in the editable index.</summary>
+    ArchiveEntryInfo GetEntryInfo(int index);
+
     /// <summary>Updates the indexed name and any cached entry. Returns whether the name changed.</summary>
     bool RenameEntry(int index, string name);
 

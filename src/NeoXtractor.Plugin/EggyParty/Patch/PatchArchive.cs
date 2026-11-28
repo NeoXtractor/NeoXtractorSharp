@@ -16,7 +16,9 @@ internal sealed class PatchArchive(string filePath, string archiveType, List<Pat
     public int FileCount => entries.Count;
     public bool CanDecodeConcurrently => true;
 
-    public ArchiveEntryInfo GetEntryInfo(int index)
+    public IEnumerable<ArchiveEntryHandle> EnumerateEntries() => ArchiveEntryHandle.FromIndex(this, GetEntryInfo);
+
+    private ArchiveEntryInfo GetEntryInfo(int index)
     {
         var row = entries[index];
         var compression = new CompressionType(row.Compression);

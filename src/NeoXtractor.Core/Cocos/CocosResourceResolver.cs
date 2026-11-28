@@ -323,9 +323,10 @@ public sealed partial class CocosResourceResolver
         int exact = -1;
         int suffix = -1;
         int contains = -1;
-        for (int index = 0; index < _archive.FileCount; index++)
+        foreach (var entry in _archive.EnumerateEntries())
         {
-            string filename = _archive.GetEntryInfo(index).Filename.Replace('\\', '/');
+            var index = entry.Ordinal;
+            string filename = entry.Info.Filename.Replace('\\', '/');
             string filenameWithoutExtension = StripExtension(filename);
             if (string.Equals(filename, normalized, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(filenameWithoutExtension, withoutExtension, StringComparison.OrdinalIgnoreCase))

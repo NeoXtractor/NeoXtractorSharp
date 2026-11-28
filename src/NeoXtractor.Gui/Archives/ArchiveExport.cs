@@ -5,7 +5,7 @@ using NeoXtractor.Core.Video.NewBasis;
 
 namespace NeoXtractor.Gui.Archives;
 
-internal readonly record struct ArchiveExportItem(int Index, string DisplayName, ArchiveEntry? Entry);
+internal readonly record struct ArchiveExportItem(int Index, ArchiveEntryHandle Handle, string DisplayName, ArchiveEntry? Entry);
 
 internal readonly record struct ArchiveExportOptions(bool Decoded, string AudioTarget, string VideoTarget)
 {
@@ -15,7 +15,6 @@ internal readonly record struct ArchiveExportOptions(bool Decoded, string AudioT
 internal static class ArchiveExport
 {
     public static IReadOnlyList<string> Run(
-        IArchiveReader reader,
         IReadOnlyList<ArchiveExportItem> items,
         string destination,
         ArchiveExportOptions options,
@@ -28,7 +27,7 @@ internal static class ArchiveExport
             cancellationToken.ThrowIfCancellationRequested();
             progress.Report(i);
 
-            var (index, displayName, previous) = items[i];
+            var (index, handle, displayName, previous) = items[i];
             var filename = displayName;
             try
             {
@@ -40,7 +39,7 @@ internal static class ArchiveExport
                 }
                 else
                 {
-                    entry = reader.DecodeEntry(index);
+                    entry = handle.Decode();
                     if (previousError is null && previous?.Filename is { Length: > 0 } cachedName)
                     {
                         entry.Filename = cachedName;

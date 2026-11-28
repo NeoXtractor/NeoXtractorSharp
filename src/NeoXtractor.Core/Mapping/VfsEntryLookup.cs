@@ -38,12 +38,12 @@ internal sealed class VfsEntryLookup(
         }
 
         var rows = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var row = 0; row < archive.FileCount; row++)
+        foreach (var entry in archive.EnumerateEntries())
         {
-            var hash = archive.GetEntryInfo(row).IndexHash;
+            var hash = entry.Info.IndexHash;
             if (!string.IsNullOrEmpty(hash))
             {
-                rows.TryAdd(hash, row);
+                rows.TryAdd(hash, entry.Ordinal);
             }
         }
         return rows.Count == 0 ? null : new VfsEntryLookup(mapping, entryHashes, rows);
