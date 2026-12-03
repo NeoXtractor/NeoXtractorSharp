@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping.Nxtr;
 
@@ -25,7 +26,7 @@ public static class PathIndexJson
 
     public static PathIndexContents Read(byte[] data)
     {
-        var contents = NxtrPathIndexReader.Read(data);
+        var contents = NxtrPathIndexReader.Read(NxzContainer.Decompress(data));
         return new PathIndexContents
         {
             Keys = contents.Keys,

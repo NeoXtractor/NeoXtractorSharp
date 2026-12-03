@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Hashing;
 
@@ -30,8 +31,8 @@ public static class WwiseIndexFile
     public const int IndexVersion = 1;
     public const string IndexFileName = "wwise_event_hash_index.bin";
 
-    /// <summary>magic + zlib'ed sorted u32 hashes, name offsets and pool.</summary>
-    private static ReadOnlySpan<byte> BinMagic => "NXWE\0\0\0\0"u8;
+    /// <summary>NXZ1 container wrapping sorted u32 hashes, name offsets and pool.</summary>
+    private static bool IsBinaryContainer(ReadOnlySpan<byte> data) => NxzContainer.IsContainer(data);
 
     /// <summary>Load event names from a .json / .json.gz file.</summary>
     public static List<string> ReadJsonEventNames(string path)
@@ -63,49 +64,25 @@ public static class WwiseIndexFile
         return names;
     }
 
-    /// <summary>Read the compact binary index (NXWE): zlib'ed hashes + name pool.</summary>
+    /// <summary>Read the compact binary index (NXZ1 container: hashes + name pool).</summary>
     public static Dictionary<uint, string> LoadBinaryEvents(string path)
     {
         var raw = File.ReadAllBytes(path);
-        if (raw.Length < 16 || !raw.AsSpan(0, 8).SequenceEqual(BinMagic))
+        if (!NxzContainer.IsContainer(raw))
         {
-            throw new InvalidDataException($"Not a NXWE index: {path}");
+            throw new InvalidDataException($"Not an NXZ1 index: {path}");
         }
-        var rawLength = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(12, 4));
-        byte[] payload;
-        using (var input = new MemoryStream(raw, 16, raw.Length - 16))
-        using (var zlib = new ZLibStream(input, CompressionMode.Decompress))
-        using (var output = new MemoryStream())
-        {
-            zlib.CopyTo(output);
-            payload = output.ToArray();
-        }
-        if (payload.Length != rawLength)
-        {
-            throw new InvalidDataException($"Truncated NXWE index: {path}");
-        }
-
-        return ParseBinaryPayload(payload);
+        return ParseBinaryPayload(NxzContainer.Decompress(raw));
     }
 
-    /// <summary>Read the compact binary index from an in-memory NXWE file.</summary>
+    /// <summary>Read the compact binary index from an in-memory NXZ1 file.</summary>
     public static Dictionary<uint, string> ParseBinary(byte[] raw)
     {
-        if (raw.Length < 16 || !raw.AsSpan(0, 8).SequenceEqual(BinMagic))
+        if (!NxzContainer.IsContainer(raw))
         {
-            throw new InvalidDataException("Not a NXWE index");
+            throw new InvalidDataException("Not an NXZ1 index");
         }
-        var rawLength = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(12, 4));
-        using var input = new MemoryStream(raw, 16, raw.Length - 16);
-        using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-        using var output = new MemoryStream();
-        zlib.CopyTo(output);
-        var payload = output.ToArray();
-        if (payload.Length != rawLength)
-        {
-            throw new InvalidDataException("Truncated NXWE index");
-        }
-        return ParseBinaryPayload(payload);
+        return ParseBinaryPayload(NxzContainer.Decompress(raw));
     }
 
     private static Dictionary<uint, string> ParseBinaryPayload(byte[] payload)
@@ -154,29 +131,16 @@ public static class WwiseIndexFile
         pool.CopyTo(body);
         var payload = body.ToArray();
 
-        using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.SmallestSize, leaveOpen: true))
-        {
-            zlib.Write(payload, 0, payload.Length);
-        }
-
         var full = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(full);
         if (!string.IsNullOrEmpty(directory))
         {
             Directory.CreateDirectory(directory);
         }
-        using var file = new MemoryStream();
-        using (var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true))
-        {
-            writer.Write(BinMagic);
-            writer.Write(buildTime ?? (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            writer.Write((uint)payload.Length);
-        }
-        compressed.Position = 0;
-        compressed.CopyTo(file);
-        File.WriteAllBytes(full, file.ToArray());
-        return 16 + (int)compressed.Length;
+        var stamp = buildTime ?? (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var container = NxzContainer.Compress(payload, stamp);
+        File.WriteAllBytes(full, container);
+        return container.Length;
     }
 
     /// <summary>Read any supported index file (binary .bin, .json or .json.gz).</summary>
@@ -187,7 +151,7 @@ public static class WwiseIndexFile
         {
             var head = new byte[8];
             var read = probe.Read(head, 0, head.Length);
-            if (read == 8 && head.AsSpan().SequenceEqual(BinMagic))
+            if (read == 8 && IsBinaryContainer(head))
             {
                 return LoadBinaryEvents(path);
             }

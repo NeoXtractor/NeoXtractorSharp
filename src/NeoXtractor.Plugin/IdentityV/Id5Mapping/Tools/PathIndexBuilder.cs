@@ -1,3 +1,4 @@
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Infrastructure;
 using NeoXtractor.Core.Mapping.Nxtr;
 
@@ -14,8 +15,9 @@ public static class PathIndexBuilder
 
     public static string RelOf(string path) => NxtrPathIndexBuilder.RelOf(path);
 
+    /// <summary>Build the NXTR payload and wrap it in the NXZ1 container.</summary>
     public static byte[] BuildIndex(IReadOnlyList<string> paths, uint buildTime) =>
-        NxtrPathIndexBuilder.BuildIndex(paths, buildTime);
+        NxzContainer.Compress(NxtrPathIndexBuilder.BuildIndex(paths, buildTime), buildTime);
 
     /// <summary>Build the index from a path list and write it to <paramref name="outPath"/>.</summary>
     public static int BuildFromPaths(IReadOnlyList<string> paths, string outPath, uint? buildTime = null)

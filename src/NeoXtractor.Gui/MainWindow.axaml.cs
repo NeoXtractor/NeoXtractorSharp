@@ -399,7 +399,10 @@ public partial class MainWindow : Window
                 new WpkOpenOptions
                 {
                     MergeCounterpart = wwise,
-                    RestorePaths = wwise,
+                    // Always name the rows on open: the initial scan only decodes
+                    // entries whose name has no extension, and hash-named rows
+                    // would otherwise force a full decode of a 200k-row package.
+                    RestorePaths = true,
                     GameId = gameId,
                 }), cancellation.Token);
 

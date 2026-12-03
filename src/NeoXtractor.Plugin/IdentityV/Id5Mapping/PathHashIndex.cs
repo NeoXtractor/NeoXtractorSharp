@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using NeoXtractor.Core.Formats;
 using NeoXtractor.Core.Hashing;
 using NeoXtractor.Core.Mapping;
 
@@ -6,6 +7,7 @@ namespace NeoXtractor.Plugin.IdentityV.Id5Mapping;
 
 /// <summary>
 /// Reader for the bundled ``NXTR`` path index (id5mapping/paths/path_restore.py).
+/// The file is an NXZ1 container; its payload is the NXTR table and pools.
 /// Index format: xxh32(relative path, seed 163) -> original vfs path.
 /// </summary>
 public sealed class PathHashIndex : IVfsPathIndex
@@ -38,9 +40,8 @@ public sealed class PathHashIndex : IVfsPathIndex
 
     public PathHashIndex(string path)
     {
-        _data = File.ReadAllBytes(path);
-        var header = _data.AsSpan(0, HeaderLength);
-        if (!header[..4].SequenceEqual("NXTR"u8))
+        _data = NxzContainer.Decompress(File.ReadAllBytes(path));
+        if (_data.Length < HeaderLength || !_data.AsSpan(0, 4).SequenceEqual("NXTR"u8))
         {
             throw new InvalidDataException($"Unsupported path index format: {path}");
         }

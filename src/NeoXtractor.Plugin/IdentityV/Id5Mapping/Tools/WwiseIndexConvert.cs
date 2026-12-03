@@ -1,4 +1,5 @@
 using NeoXtractor.Core.Audio.Wwise.Mapping;
+using NeoXtractor.Core.Formats;
 
 namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 
@@ -9,15 +10,13 @@ namespace NeoXtractor.Plugin.IdentityV.Id5Mapping.Tools;
 /// </summary>
 public static class WwiseIndexConvert
 {
-    private static ReadOnlySpan<byte> BinMagic => "NXWE\0\0\0\0"u8;
-
-    /// <summary>True when the file starts with the NXWE binary magic.</summary>
+    /// <summary>True when the file starts with the NXZ1 index container magic.</summary>
     public static bool IsBinary(string path)
     {
         using var stream = File.OpenRead(path);
-        var head = new byte[8];
+        var head = new byte[NxzContainer.HeaderLength];
         var read = stream.Read(head, 0, head.Length);
-        return read == 8 && head.AsSpan().SequenceEqual(BinMagic);
+        return read == head.Length && NxzContainer.IsContainer(head);
     }
 
     /// <summary>Convert in either direction and verify the result round-trips.</summary>
