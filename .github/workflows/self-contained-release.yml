@@ -1,0 +1,165 @@
+name: Cross-platform self-contained release
+
+on:
+  push:
+    branches: [test]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-contained-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.rid }}
+    if: github.event_name == 'release' || github.ref == 'refs/heads/test'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, rid: win-x64, runtime: coreclr.dll, exe: .exe}
+          - {os: ubuntu-24.04, rid: linux-x64, runtime: libcoreclr.so, exe: ''}
+          - {os: macos-15-intel, rid: osx-x64, runtime: libcoreclr.dylib, exe: ''}
+          - {os: macos-15, rid: osx-arm64, runtime: libcoreclr.dylib, exe: ''}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+      RID: ${{ matrix.rid }}
+      CORECLR: ${{ matrix.runtime }}
+      EXE_SUFFIX: ${{ matrix.exe }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release tag is on test history
+        id: scope
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            if git merge-base --is-ancestor HEAD refs/remotes/origin/test; then
+              :
+            else
+              code=$?
+              if [[ "$code" == 1 ]]; then
+                echo 'Skipping a release tag outside the test branch history.'
+                exit 0
+              fi
+              exit "$code"
+            fi
+          fi
+          echo 'build=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v5
+        if: steps.scope.outputs.build == 'true'
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish self-contained GUI and CLI
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          for variant in Gui Cli; do
+            dotnet publish "src/NeoXtractor.$variant/NeoXtractor.$variant.csproj" \
+              --configuration Release --runtime "$RID" --self-contained true \
+              -p:PublishTrimmed=false -p:PublishSingleFile=false \
+              --output "publish/$variant"
+            test -s "publish/$variant/$CORECLR"
+            test -s "publish/$variant/plugins/IdentityV/NeoXtractor.Plugin.IdentityV.dll"
+          done
+          test -s "publish/Gui/NeoXtractor.Gui$EXE_SUFFIX"
+          "./publish/Cli/neoxtractor-cli$EXE_SUFFIX" --version
+
+      - name: Package published folders
+        if: github.event_name == 'release' && steps.scope.outputs.build == 'true'
+        run: |
+          mkdir -p release-assets
+          for variant in Gui Cli; do
+            name="NeoXtractorSharp-$(echo "$variant" | tr '[:upper:]' '[:lower:]')-$RID"
+            if [[ "$RID" == win-* ]]; then
+              powershell.exe -NoProfile -NonInteractive -Command "Compress-Archive -Path 'publish/$variant/*' -DestinationPath 'release-assets/$name.zip' -ErrorAction Stop"
+              test -s "release-assets/$name.zip"
+            else
+              tar -czf "release-assets/$name.tar.gz" -C "publish/$variant" .
+              test -s "release-assets/$name.tar.gz"
+            fi
+          done
+
+      - name: Stage release files
+        if: github.event_name == 'release' && steps.scope.outputs.build == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-${{ matrix.rid }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  upload:
+    name: Attach packages to the existing GitHub Release
+    needs: publish
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release tag is on test history
+        id: scope
+        shell: bash
+        run: |
+          if git merge-base --is-ancestor HEAD refs/remotes/origin/test; then
+            echo 'upload=true' >> "$GITHUB_OUTPUT"
+          else
+            code=$?
+            if [[ "$code" == 1 ]]; then
+              echo 'Skipping a release tag outside the test branch history.'
+              exit 0
+            fi
+            exit "$code"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.scope.outputs.upload == 'true'
+        with:
+          pattern: release-assets-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Verify archives, write SHA-256 and upload
+        if: steps.scope.outputs.upload == 'true'
+        working-directory: release-assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          assets=()
+          for rid in win-x64 linux-x64 osx-x64 osx-arm64; do
+            for variant in gui cli; do
+              stem="NeoXtractorSharp-$variant-$rid"
+              if [[ "$rid" == win-* ]]; then
+                unzip -tq "$stem.zip"
+                assets+=("$stem.zip")
+              else
+                tar -tzf "$stem.tar.gz" > /dev/null
+                assets+=("$stem.tar.gz")
+              fi
+            done
+          done
+          sha256sum "${assets[@]}" > NeoXtractorSharp-SHA256SUMS.txt
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" "${assets[@]}" NeoXtractorSharp-SHA256SUMS.txt
