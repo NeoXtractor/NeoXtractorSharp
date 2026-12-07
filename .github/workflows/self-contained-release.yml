@@ -79,6 +79,15 @@ jobs:
           test -s "publish/Gui/NeoXtractor.Gui$EXE_SUFFIX"
           "./publish/Cli/neoxtractor-cli$EXE_SUFFIX" --version
 
+      - name: Remove debug symbols from publish folders
+        if: steps.scope.outputs.build == 'true'
+        run: |
+          find publish -iname '*.pdb' \( -type f -o -type l \) -print -delete
+          if [[ -n "$(find publish -iname '*.pdb' -print -quit)" ]]; then
+            echo 'Unexpected .pdb in the publish folders' >&2
+            exit 1
+          fi
+
       - name: Package published folders
         if: github.event_name == 'release' && steps.scope.outputs.build == 'true'
         run: |
@@ -148,15 +157,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
+          reject_pdb() {
+            awk 'tolower($0) ~ /[.]pdb$/ {print "Unexpected debug symbol: " $0 > "/dev/stderr"; found=1} END {exit found+0}'
+          }
+
           assets=()
           for rid in win-x64 linux-x64 osx-x64 osx-arm64; do
             for variant in gui cli; do
               stem="NeoXtractorSharp-$variant-$rid"
               if [[ "$rid" == win-* ]]; then
                 unzip -tq "$stem.zip"
+                unzip -Z1 "$stem.zip" | reject_pdb
                 assets+=("$stem.zip")
               else
-                tar -tzf "$stem.tar.gz" > /dev/null
+                tar -tzf "$stem.tar.gz" | reject_pdb
                 assets+=("$stem.tar.gz")
               fi
             done
