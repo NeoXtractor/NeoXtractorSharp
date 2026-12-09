@@ -1,6 +1,6 @@
 # NeoXtractorSharp
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [日本語](README.ja.md)
 
 ![.NET](https://img.shields.io/badge/.NET-11.0-512BD4)
 ![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/NeoXtractor/NeoXtractorSharp/self-contained-release.yml)
