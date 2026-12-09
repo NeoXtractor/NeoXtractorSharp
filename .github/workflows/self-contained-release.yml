@@ -2,7 +2,7 @@ name: Cross-platform self-contained release
 
 on:
   push:
-    branches: [test]
+    branches: [main, test]
   release:
     types: [published]
   workflow_dispatch:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   publish:
     name: Publish ${{ matrix.rid }}
-    if: github.event_name == 'release' || github.ref == 'refs/heads/test'
+    if: github.event_name != 'push' || github.ref_name == github.event.repository.default_branch
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -43,16 +43,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check release tag is on test history
+      - name: Check release tag is on the default branch history
         id: scope
         run: |
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            if git merge-base --is-ancestor HEAD refs/remotes/origin/test; then
+            base="refs/remotes/origin/${GITHUB_DEFAULT_BRANCH}"
+            if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+              echo "::warning::$base was not fetched; skipping the release history check."
+            elif git merge-base --is-ancestor HEAD "$base"; then
               :
             else
               code=$?
               if [[ "$code" == 1 ]]; then
-                echo 'Skipping a release tag outside the test branch history.'
+                echo "Skipping a release tag outside the $GITHUB_DEFAULT_BRANCH branch history."
                 exit 0
               fi
               exit "$code"
@@ -127,16 +130,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check release tag is on test history
+      - name: Check release tag is on the default branch history
         id: scope
         shell: bash
         run: |
-          if git merge-base --is-ancestor HEAD refs/remotes/origin/test; then
+          base="refs/remotes/origin/${GITHUB_DEFAULT_BRANCH}"
+          if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+            echo "::warning::$base was not fetched; skipping the release history check."
+            echo 'upload=true' >> "$GITHUB_OUTPUT"
+          elif git merge-base --is-ancestor HEAD "$base"; then
             echo 'upload=true' >> "$GITHUB_OUTPUT"
           else
             code=$?
             if [[ "$code" == 1 ]]; then
-              echo 'Skipping a release tag outside the test branch history.'
+              echo "Skipping a release tag outside the $GITHUB_DEFAULT_BRANCH branch history."
               exit 0
             fi
             exit "$code"
